@@ -81,9 +81,11 @@ from actions.background_monitor import (
 )
 from actions.web_search        import _news as _fetch_news_sync
 from memory.config_manager     import (
-    get_brief_enabled, get_media_resolution, get_proactive_audio_enabled,
-    get_push_to_talk_enabled, get_thinking_enabled, get_turn_tuning, get_voice,
-    get_wake_word_enabled, save_wake_word_enabled,    get_input_device, get_output_device,
+    get_assistant_language_name, get_brief_enabled, get_media_resolution,
+    get_proactive_audio_enabled, get_push_to_talk_enabled,
+    get_thinking_enabled, get_turn_tuning, get_voice, get_wake_word_enabled,
+    resolve_language_name, save_wake_word_enabled, get_input_device,
+    get_output_device,
 )
 from core                     import gemini as _gemini
 from core.plugin_loader        import discover_plugins
@@ -987,10 +989,11 @@ class JarvisLive:
         return True
 
     def _routine_say(self, text: str) -> None:
+        lang = resolve_language_name()
         self.plugin_say(
             "[REMINDER — the user asked earlier to be reminded of this now]\n"
             f"{text}\n"
-            "Remind them now, briefly, in the language they speak with you. Do not call any tools."
+            f"Remind them now, briefly, in natural spoken {lang}. Do not call any tools."
         )
 
     def _routine_builtin(self, name: str, options: dict) -> None:
@@ -1038,13 +1041,14 @@ class JarvisLive:
                 return
             memory = load_memory()
             lang_e = memory.get("identity", {}).get("language", {})
-            lang   = (lang_e.get("value", "") if isinstance(lang_e, dict) else str(lang_e)).strip() or "English"
+            remembered = (lang_e.get("value", "") if isinstance(lang_e, dict) else str(lang_e)).strip()
+            lang   = resolve_language_name(remembered)
             for alert in alerts:
                 if not self.session:
                     return
                 msg = (
                     f"{alert}\n\n"
-                    f"Inform the user about this development naturally in {lang}. "
+                    f"Inform the user about this development naturally in spoken {lang}. "
                     "One brief sentence only."
                 )
                 await self.session.send_client_content(
@@ -1397,23 +1401,25 @@ class JarvisLive:
             f"Use this to calculate exact times for reminders.\n\n"
         )
 
-        # Identity injection — overrides any hardcoded name in prompt.txt
-        # Address form is a property of the language being spoken, so it is
-        # stated as a principle rather than a two-language lookup — the model
-        # already knows the respectful register of whatever language it is in.
+        # Identity & active language injection — overrides hardcoded defaults
+        # while preserving single-key language switching (assistant_language).
+        active_lang = get_assistant_language_name()
         _addr = (f"ADDRESS: Always call the user '{_user_name}'."
                  if _user_name
-                 else 'ADDRESS: Address the user with the ordinary respectful form '
-                      'for a superior in the language you are currently speaking — '
-                      '"sir" in English, its everyday equivalent in any other '
-                      'language. Never an archaic or aristocratic form, and never '
-                      'the form from a different language than the one you are '
-                      'speaking in this sentence.')
+                 else 'ADDRESS: Address the user warmly and respectfully in the '
+                      'everyday register of your active language — casual and '
+                      'natural rather than stiff or archaic.')
         identity_ctx = (
             f"[IDENTITY]\n"
             f"Your name is {self._asst_name}. "
             f"Always refer to yourself as {self._asst_name}.\n"
             f"{_addr}\n\n"
+            f"[CONVERSATION LANGUAGE]\n"
+            f"Configured spoken language: {active_lang}.\n"
+            f"Always speak and reply in natural {active_lang} by default, even "
+            f"if you hear a light accent, background noise, or stored history "
+            f"in another language, unless the user explicitly asks to switch "
+            f"or translate.\n\n"
         )
 
         # Everything the model is told about *itself* is derived here, not
@@ -2242,7 +2248,7 @@ class JarvisLive:
             e = identity.get(k, {})
             return (e.get("value", "") if isinstance(e, dict) else str(e)).strip()
 
-        lang = _val("language")
+        lang = resolve_language_name(_val("language"))
         name = _val("name")
         time_str = datetime.now().strftime("%H:%M")
 
@@ -2267,8 +2273,8 @@ class JarvisLive:
         # The briefing fires before the user has said anything, so the
         # remembered language is the only signal there is. It is a starting
         # point, not a setting: the moment they reply, their language wins.
-        lang_clause = (f" Speak this greeting in {lang}, then follow the "
-                       f"user's own language from their first reply onward."
+        lang_clause = (f" Speak this greeting in natural {lang}, and stay "
+                       f"in {lang} unless the user explicitly asks to switch."
                        if lang else "")
         name_clause = f" Address the user as {name}." if name else ""
 
@@ -2306,8 +2312,8 @@ class JarvisLive:
         # ── Phase 2: fire as soon as Phase 1 audio is done ───────────────────
         async def _deliver_news():
             try:
-                lang_str = (f" Speak in {lang} unless the user has since "
-                            f"spoken another language, in which case use theirs."
+                lang_str = (f" Speak in natural {lang} unless the user "
+                            f"explicitly asks to switch languages."
                             if lang else "")
 
                 # Wait for news fetch (already running) and Phase 1 turn-complete
@@ -2395,8 +2401,8 @@ class JarvisLive:
 
         memory = load_memory()
         lang_entry = memory.get("identity", {}).get("language", {})
-        lang = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
-        lang = lang or "English"
+        remembered = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
+        lang = resolve_language_name(remembered)
 
         convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
         prompt = (
@@ -2452,11 +2458,12 @@ class JarvisLive:
                         alerts = await asyncio.to_thread(monitor_check_all)
                         memory = load_memory()
                         lang_e = memory.get("identity", {}).get("language", {})
-                        lang   = (lang_e.get("value", "") if isinstance(lang_e, dict) else str(lang_e)).strip() or "English"
+                        remembered = (lang_e.get("value", "") if isinstance(lang_e, dict) else str(lang_e)).strip()
+                        lang   = resolve_language_name(remembered)
                         for alert in alerts:
                             msg = (
                                 f"{alert}\n\n"
-                                f"Inform the user about this development naturally in {lang}. "
+                                f"Inform the user about this development naturally in spoken {lang}. "
                                 "One brief sentence only."
                             )
                             await self.session.send_client_content(

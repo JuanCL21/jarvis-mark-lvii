@@ -112,12 +112,18 @@ def default_context() -> dict:
         ctx["user_name"] = (cfg.get("user_name") or "").strip()
     except Exception:
         pass
+    remembered = ""
     try:
         from memory.memory_manager import load_memory
         lang = (load_memory().get("identity") or {}).get("language") or {}
-        ctx["language"] = str(lang.get("value") if isinstance(lang, dict) else lang or "").strip()
+        remembered = str(lang.get("value") if isinstance(lang, dict) else lang or "").strip()
     except Exception:
         pass
+    try:
+        from memory.config_manager import resolve_language_name
+        ctx["language"] = resolve_language_name(remembered)
+    except Exception:
+        ctx["language"] = remembered or "English"
     return ctx
 
 
@@ -308,7 +314,7 @@ class TaskEngine:
         if ctx.get("user_name"):
             lines.append(f"[USER] Call the user {ctx['user_name']}.")
         if ctx.get("language"):
-            lines.append(f"[LANGUAGE] If the task does not make its language clear, write in "
+            lines.append(f"[LANGUAGE] Unless the task explicitly asks for another language, write in "
                          f"{ctx['language']}.")
         budget = task["budget"]
         lines.append(f"[BUDGET] About {budget['minutes']} minutes and {budget['rounds']} tool rounds. "

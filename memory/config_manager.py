@@ -141,28 +141,102 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
     _write_config(data)
 
 
+# ── Assistant spoken language ────────────────────────────────────────────────
+# Single language setting ("en" | "es") controlling prompts, briefings, and
+# local fallback STT/TTS so switching back to Spanish needs zero refactoring.
+ASSISTANT_LANGUAGES = ("en", "es")
+DEFAULT_ASSISTANT_LANGUAGE = "en"
+LANGUAGE_NAMES = {
+    "en": "English",
+    "es": "Spanish",
+}
+
+
+def _normalize_language(code: str | None) -> str:
+    c = (code or "").strip().lower()
+    if c in ASSISTANT_LANGUAGES:
+        return c
+    if c.startswith("es") or c in ("spanish", "español", "espanol"):
+        return "es"
+    if c.startswith("en") or c in ("english", "inglés", "ingles"):
+        return "en"
+    return DEFAULT_ASSISTANT_LANGUAGE
+
+
+def get_assistant_language() -> str:
+    """Return the configured assistant language code ('en' or 'es')."""
+    return _normalize_language(load_api_keys().get("assistant_language"))
+
+
+@_locked
+def save_assistant_language(lang_code: str) -> str:
+    """Persist assistant_language ('en' or 'es') and return the normalised code."""
+    norm = _normalize_language(lang_code)
+    ensure_config_dir()
+    data = _read_for_write()
+    data["assistant_language"] = norm
+    _write_config(data)
+    return norm
+
+
+def get_assistant_language_name(code: str | None = None) -> str:
+    """Return the English language name ('English' or 'Spanish') for prompts."""
+    norm = _normalize_language(code) if code is not None else get_assistant_language()
+    return LANGUAGE_NAMES.get(norm, "English")
+
+
+def resolve_language_name(remembered: str = "") -> str:
+    """Return the pinned spoken language name, respecting assistant_language.
+
+    Remembered history is kept intact on disk for silence/memory continuity,
+    while the single assistant_language setting stays authoritative.
+    """
+    _ = remembered
+    return get_assistant_language_name()
+
+
 # ── Assistant voice ──────────────────────────────────────────────────────────
 # Gemini Live prebuilt voices. Names are proper nouns — identical in every
 # language, so this list is safe to show verbatim in any locale.
-AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
-DEFAULT_VOICE    = "Charon"
+AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede", "Leda", "Zephyr"]
+DEFAULT_VOICE    = "Leda"
 
 
-def get_voice() -> str:
-    """Return the configured Live voice, falling back to the default if unset
-    or if the stored value is not a voice we recognise."""
-    v = load_api_keys().get("voice_name", DEFAULT_VOICE) or DEFAULT_VOICE
+def get_default_voice() -> str:
+    """Return the configurable default Live voice fallback."""
+    v = (load_api_keys().get("default_voice", DEFAULT_VOICE) or DEFAULT_VOICE).strip()
     return v if v in AVAILABLE_VOICES else DEFAULT_VOICE
 
 
 @_locked
+def save_default_voice(voice_name: str) -> None:
+    """Persist the configurable default Live voice fallback."""
+    ensure_config_dir()
+    data = _read_for_write()
+    v = (voice_name or "").strip()
+    data["default_voice"] = v if v in AVAILABLE_VOICES else DEFAULT_VOICE
+    _write_config(data)
+
+
+def get_voice() -> str:
+    """Return the configured Live voice, falling back to default_voice if unset
+    or if the stored value is not a voice we recognise."""
+    fallback = get_default_voice()
+    v = (load_api_keys().get("voice_name") or fallback).strip()
+    return v if v in AVAILABLE_VOICES else fallback
+
+
+@_locked
 def save_voice(voice_name: str) -> None:
-    """Persist the chosen Live voice. Unknown names collapse to the default so a
+    """Persist the chosen Live voice. Unknown names collapse to default_voice so a
     bad value can never reach the API and break the session."""
     ensure_config_dir()
     data = _read_for_write()
     v = (voice_name or "").strip()
-    data["voice_name"] = v if v in AVAILABLE_VOICES else DEFAULT_VOICE
+    fallback = (data.get("default_voice") or DEFAULT_VOICE).strip()
+    if fallback not in AVAILABLE_VOICES:
+        fallback = DEFAULT_VOICE
+    data["voice_name"] = v if v in AVAILABLE_VOICES else fallback
     _write_config(data)
 
 
