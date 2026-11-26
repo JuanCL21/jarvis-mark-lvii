@@ -2597,23 +2597,44 @@ class JarvisLive:
         Called BEFORE `_build_config()`, because the tool declarations depend on
         the answer. Building the providers here rather than later is deliberate:
         the registry caches them by configuration, so the objects made now are
-        the same ones the engine gets a moment later, and a misconfiguration is
-        reported while there is still a Gemini session to fall back to.
+        the same ones the engine gets a moment later, and any missing local part
+        falls back to Gemini Live cleanly with a clear log message.
         """
         if self._engine_mode() != "pipeline":
             return None
         try:
-            from memory.config_manager import get_pipeline, get_provider_config
+            from memory.config_manager import (
+                get_pipeline, get_provider_config, save_provider_config,
+            )
             from providers import registry
 
             pipe = get_pipeline()
             llm_id = str(pipe.get("llm") or "").strip()
             if not llm_id:
                 raise RuntimeError("no language model is chosen")
-            missing = registry.missing_fields(llm_id, get_provider_config(llm_id))
+            llm_cfg = dict(get_provider_config(llm_id))
+            llm_cfg["log"] = self.ui.write_log
+            missing = registry.missing_fields(llm_id, llm_cfg)
             if missing:
                 raise RuntimeError(f"{llm_id} needs: {', '.join(missing)}")
-            llm = registry.build(llm_id, get_provider_config(llm_id))
+            llm = registry.build(llm_id, llm_cfg)
+
+            for slot, label in (("stt", "speech recognition"), ("tts", "voice")):
+                pid = str(pipe.get(slot) or "").strip()
+                if not pid:
+                    continue
+                cfg = dict(get_provider_config(pid))
+                cfg["log"] = self.ui.write_log
+                slot_missing = registry.missing_fields(pid, cfg)
+                if slot_missing:
+                    raise RuntimeError(
+                        f"{label} ({pid}) needs: {', '.join(slot_missing)}")
+                inst = registry.build(pid, cfg)
+                ready_err = getattr(inst, "ready_error", None)
+                if callable(ready_err):
+                    err = ready_err()
+                    if err:
+                        raise RuntimeError(err)
 
             # Ask the model whether it can see, once, and remember the answer.
             #
@@ -2623,7 +2644,6 @@ class JarvisLive:
             # vision model with its eyes switched off — silently, and for every
             # session. Measured once per model, in about a second, then read
             # from the settings for ever after.
-            from memory.config_manager import save_provider_config
             ensure = getattr(llm, "ensure_vision_known", None)
             if ensure is not None:
                 try:
@@ -2642,7 +2662,7 @@ class JarvisLive:
             # Falling back to Live is the whole reason the ladder exists, and
             # the reason is said out loud rather than left in a console.
             # Said once per reason, not on every reconnect attempt.
-            note = (f"SYS: local engine unavailable ({e}) — using Gemini Live."
+            note = (f"SYS: local engine unavailable ({e}) — falling back to Gemini Live."
                     if _gemini_usable() else f"SYS: local engine unavailable ({e}).")
             if note != getattr(self, "_engine_fail_said", ""):
                 self._engine_fail_said = note

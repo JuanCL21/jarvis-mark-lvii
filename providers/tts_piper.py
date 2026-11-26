@@ -253,9 +253,36 @@ def download(voice: str, log=None) -> Path:
 # ─────────────────────────────────────────────────────────────────────────────
 #  The provider
 # ─────────────────────────────────────────────────────────────────────────────
+_CURATED_VOICES = (
+    "en_US-amy-medium",
+    "en_US-lessac-medium",
+    "en_US-kristin-medium",
+    "en_GB-alba-medium",
+    "es_MX-ald-medium",
+    "es_ES-davefx-medium",
+)
+
+
+def default_voice(language: str | None = None) -> str:
+    """Resolve the default Piper voice from assistant_language config."""
+    try:
+        from memory.config_manager import get_default_piper_voice
+        return get_default_piper_voice(language)
+    except Exception:
+        if (language or "").strip().lower().startswith("es"):
+            return "es_MX-ald-medium"
+        return "en_US-amy-medium"
+
+
+def default_for(field_key: str) -> str:
+    if field_key == "voice":
+        return default_voice()
+    return ""
+
+
 class PiperTTS:
     def __init__(self, cfg: dict):
-        self.voice = (cfg.get("voice") or "").strip()
+        self.voice = (cfg.get("voice") or default_voice()).strip()
         # Follow the language the user spoke, when a voice for it is on disk.
         self.follow = str(cfg.get("follow_language", "1")) not in ("", "0",
                                                                    "False",
@@ -319,10 +346,22 @@ class PiperTTS:
         now = time.monotonic()
         if now - self._scan_at > 5.0:
             self._scan, self._scan_at = installed(), now
+        preferred = default_voice(code)
+        if preferred and preferred in self._scan and language_of(preferred) == code:
+            return preferred
         for name in self._scan:
             if language_of(name) == code:
                 return name
         return self.voice
+
+    def ready_error(self) -> str:
+        """Non-blocking readiness check before opening a pipeline session."""
+        if find_spec("piper") is None:
+            return ("Piper requires piper-tts — install it in ENGINE & "
+                    "PROVIDERS or pip install piper-tts.")
+        if not self.voice:
+            return "no Piper voice is configured."
+        return ""
 
     async def warmup(self, log=None) -> None:
         """Download and load the voice before anybody speaks.
@@ -473,7 +512,7 @@ def prepare(values: dict, report=None) -> None:
     Optional by design: the panel looks for this function and skips providers
     that do not have one, so nothing else has to know that voices are
     downloadable."""
-    voice = str((values or {}).get("voice") or "").strip()
+    voice = str((values or {}).get("voice") or default_voice()).strip()
     if not voice:
         return
     if (_VOICE_DIR / f"{voice}.onnx").exists():
@@ -481,6 +520,8 @@ def prepare(values: dict, report=None) -> None:
             report(True, f"{voice} is ready.")
         return
     try:
+        if find_spec("piper") is None:
+            return
         if report:
             report(None, f"downloading {voice} (about 60 MB, once)...")
         t0 = time.monotonic()
@@ -510,7 +551,9 @@ PROVIDER = {
     ),
     "needs": (
         Field("voice", "Voice", kind="choice", choices=(),
-              hint="A star means it is already downloaded; TEST fetches the rest"),
+              default="", required=False,
+              hint="Default follows assistant language (en_US-amy-medium); "
+                   "* = downloaded, TEST verifies"),
         Field("follow_language", "Follow the language you speak", kind="bool",
               default="1", required=False,
               hint="Uses a downloaded voice for whatever language Whisper heard"),
@@ -527,13 +570,16 @@ def available() -> bool:
 
 
 def choices_for(field_key: str) -> tuple:
-    """The voice list for the panel. Downloaded ones first so the useful
-    entries are at the top rather than buried in a hundred and fifty."""
+    """The voice list for the panel. Downloaded and curated defaults first."""
     if field_key != "voice":
         return ()
     here = installed()
     cat = catalog()
-    if not cat:
-        return tuple(here)
-    rest = [v for v in sorted(cat) if v not in here]
-    return tuple(here) + tuple(rest)
+    curated = []
+    for name in (default_voice(), *_CURATED_VOICES):
+        if name and name not in here and name not in curated:
+            if not cat or name in cat:
+                curated.append(name)
+    seen = set(here) | set(curated)
+    rest = [v for v in sorted(cat) if v not in seen] if cat else []
+    return tuple(here) + tuple(curated) + tuple(rest)

@@ -48,40 +48,80 @@ from typing import Optional
 from . import audio
 from .base import DEFAULT_CAPS, Field
 
-# Ordered small to large. Every one of them is multilingual except the `.en`
-# variants, which are deliberately not offered: this assistant is not an English
-# appliance, and an English-only model is a trap that only shows itself when
-# somebody speaks their own language into it.
-MODELS = ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo")
+# Ordered small to large. English-only `.en` variants run faster and more
+# accurately for English on CPU, while multilingual variants remain available
+# for multi-language use or when assistant_language is switched back to Spanish.
+MODELS = (
+    "tiny.en",
+    "base.en",
+    "small.en",
+    "tiny",
+    "base",
+    "small",
+    "medium",
+    "large-v3",
+    "large-v3-turbo",
+)
 
-# Measured guidance rather than marketing: on an ordinary desktop CPU, `base`
-# transcribes a few seconds of speech in well under a second and is the right
-# default for a voice assistant, where being fast matters more than catching a
-# rare proper noun. `small` is noticeably better and roughly twice the wait.
-DEFAULT_MODEL = "base"
+# `base.en` is the smallest acceptable English default for everyday CPU use:
+# ~74M params, int8 quantized, much more accurate on contractions than `tiny.en`
+# while roughly twice as fast as `small.en`.
+DEFAULT_MODEL = "base.en"
+DEFAULT_THREADS = 2
+_MAX_THREADS = 8
+COMPUTE_TYPES = ("int8", "int8_float32", "float32", "float16")
+DEFAULT_COMPUTE_TYPE = "int8"
 
 
-def _threads() -> int:
+def default_model() -> str:
+    """Resolve the default Whisper model from assistant_language config."""
+    try:
+        from memory.config_manager import get_default_whisper_model
+        return get_default_whisper_model()
+    except Exception:
+        return DEFAULT_MODEL
+
+
+def default_for(field_key: str) -> str:
+    """Dynamic field defaults shown in the providers panel."""
+    if field_key == "model":
+        return default_model()
+    if field_key == "cpu_threads":
+        return str(_threads())
+    if field_key == "compute_type":
+        return DEFAULT_COMPUTE_TYPE
+    if field_key == "device":
+        return "cpu"
+    return ""
+
+
+def _threads(configured=None) -> int:
     """How many CPU threads recognition may use.
 
-    Not all of them. This runs while the assistant is also playing audio,
-    drawing an avatar at ~50 mouth shapes a second and holding a socket open.
-    ctranslate2's default is to take every core, which starves exactly those and
-    produces stuttering playback during recognition — a fault that looks like a
-    sound problem and is really a scheduling one.
+    Capped by default so audio I/O and the OpenGL avatar (~50 visemes/sec) keep
+    headroom on a 4-core/8-thread laptop CPU, while remaining configurable.
     """
     try:
-        n = os.cpu_count() or 4
+        cores = os.cpu_count() or 4
     except Exception:
-        n = 4
-    return max(1, min(8, n // 2))
+        cores = 4
+    if configured is not None and str(configured).strip() != "":
+        try:
+            req = int(str(configured).strip())
+            if req >= 1:
+                return max(1, min(req, min(_MAX_THREADS, max(1, cores))))
+        except (TypeError, ValueError):
+            pass
+    return max(1, min(DEFAULT_THREADS, max(1, cores // 2)))
 
 
 class WhisperSTT:
     def __init__(self, cfg: dict):
         self.backend = (cfg.get("backend") or "local").strip().lower()
-        self.model_name = (cfg.get("model") or DEFAULT_MODEL).strip()
+        self.model_name = (cfg.get("model") or default_model()).strip()
         self.device = (cfg.get("device") or "cpu").strip().lower()
+        self.compute_type = (cfg.get("compute_type") or "").strip().lower()
+        self.cpu_threads = _threads(cfg.get("cpu_threads"))
         self.language = (cfg.get("language") or "").strip()
         self.base_url = (cfg.get("base_url") or "").strip()
         self.api_key = (cfg.get("api_key") or "").strip()
@@ -89,16 +129,19 @@ class WhisperSTT:
         self._model = None
         self._load_lock = asyncio.Lock()
         # Set by each recognition: the language Whisper heard, as a code like
-        # "tr". Empty until something has been said.
+        # "en". Empty until something has been said.
         self.detected_language = ""
         self.caps = dict(DEFAULT_CAPS)
 
     # ── local ────────────────────────────────────────────────────────────────
     def _compute_type(self) -> str:
-        # int8 on CPU is several times faster than float32 and the accuracy cost
-        # on speech this short is not audible. float16 is a GPU format; asking
-        # for it on a CPU fails at load, not at use, which is at least loud.
-        return "float16" if self.device.startswith("cuda") else "int8"
+        # int8 on CPU is several times faster than float32 and safe without
+        # AVX-512; float16 is reserved for CUDA GPUs.
+        if self.device.startswith("cuda"):
+            return self.compute_type or "float16"
+        if self.compute_type in ("int8", "int8_float32", "float32"):
+            return self.compute_type
+        return DEFAULT_COMPUTE_TYPE
 
     def _load_blocking(self):
         from faster_whisper import WhisperModel
@@ -107,7 +150,7 @@ class WhisperSTT:
             self.model_name,
             device=self.device,
             compute_type=self._compute_type(),
-            cpu_threads=_threads(),
+            cpu_threads=self.cpu_threads,
             download_root=self.download_root,
         )
         return model, time.monotonic() - t0
@@ -131,13 +174,14 @@ class WhisperSTT:
             if log:
                 log(f"SYS: speech model ready in {took:.1f}s "
                     f"({self.device}, {self._compute_type()}, "
-                    f"{_threads()} threads)")
+                    f"{self.cpu_threads} threads)")
             return self._model
 
     def _transcribe_blocking(self, samples) -> str:
+        lang = self.language or ("en" if self.model_name.endswith(".en") else None)
         segments, info = self._model.transcribe(
             samples,
-            language=self.language or None,     # None = detect it
+            language=lang,        # None = detect it on multilingual models
             beam_size=1,          # greedy: a voice command is short and beam
                                   # search costs multiples of the time for an
                                   # accuracy gain that does not show up here
@@ -283,6 +327,17 @@ class WhisperSTT:
                 log(f"SYS: speech model not ready — {type(e).__name__}: "
                     f"{str(e)[:100]}")
 
+    def ready_error(self) -> str:
+        """Non-blocking readiness check before starting a pipeline session."""
+        if self.backend == "api":
+            if not self.base_url:
+                return "Whisper API has no base_url set."
+            return ""
+        if find_spec("faster_whisper") is None:
+            return ("Whisper local requires faster-whisper — install it in "
+                    "ENGINE & PROVIDERS or pip install faster-whisper.")
+        return ""
+
     def probe(self) -> tuple[bool, str]:
         if self.backend == "api":
             if not self.base_url:
@@ -291,7 +346,7 @@ class WhisperSTT:
         if find_spec("faster_whisper") is None:
             return False, "faster-whisper is not installed."
         return True, (f"{self.model_name} on {self.device} "
-                      f"({self._compute_type()}, {_threads()} threads)")
+                      f"({self._compute_type()}, {self.cpu_threads} threads)")
 
 
 def _make(cfg: dict) -> WhisperSTT:
@@ -329,14 +384,22 @@ PROVIDER = {
               choices=("local", "api"), default="local",
               hint="local = on this machine, nothing leaves it"),
         Field("model", "Model", kind="choice", choices=MODELS,
-              default=DEFAULT_MODEL,
-              hint="base is the fast default; small is more accurate and slower"),
+              default="", required=False,
+              hint="Default follows assistant language (base.en for English); "
+                   "tiny.en is faster, small.en is more accurate"),
+        Field("cpu_threads", "CPU threads", kind="choice",
+              choices=("1", "2", "3", "4", "6", "8"), default="",
+              required=False,
+              hint="2 keeps the OpenGL avatar smooth on low-power CPUs"),
         Field("device", "Processor", kind="choice", choices=("cpu", "cuda"),
               default="cpu", required=False, advanced=True,
               hint="CPU is the default and needs no graphics card"),
+        Field("compute_type", "Compute precision", kind="choice",
+              choices=COMPUTE_TYPES, default=DEFAULT_COMPUTE_TYPE,
+              required=False, advanced=True,
+              hint="int8 is recommended for CPU; float16 is for CUDA"),
         Field("language", "Language", default="", required=False, advanced=True,
-              hint="Leave empty to detect it every time — the right setting "
-                   "unless you only ever speak one language"),
+              hint="Empty detects on multilingual models or uses English on .en models"),
         Field("base_url", "API address", default="", required=False,
               hint="Only for the api backend, e.g. https://api.groq.com/openai/v1"),
         Field("api_key", "API key", kind="secret", default="", required=False),

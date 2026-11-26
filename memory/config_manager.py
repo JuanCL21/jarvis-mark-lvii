@@ -195,6 +195,29 @@ def resolve_language_name(remembered: str = "") -> str:
     return get_assistant_language_name()
 
 
+DEFAULT_WHISPER_MODELS = {
+    "en": "base.en",
+    "es": "base",
+}
+DEFAULT_WHISPER_THREADS = 2
+DEFAULT_PIPER_VOICES = {
+    "en": "en_US-amy-medium",
+    "es": "es_MX-ald-medium",
+}
+
+
+def get_default_whisper_model(lang_code: str | None = None) -> str:
+    """Return the default Whisper model variant for the active language."""
+    code = _normalize_language(lang_code) if lang_code is not None else get_assistant_language()
+    return DEFAULT_WHISPER_MODELS.get(code, "base.en")
+
+
+def get_default_piper_voice(lang_code: str | None = None) -> str:
+    """Return the default Piper voice name mapped from assistant_language."""
+    code = _normalize_language(lang_code) if lang_code is not None else get_assistant_language()
+    return DEFAULT_PIPER_VOICES.get(code, "en_US-amy-medium")
+
+
 # ── Assistant voice ──────────────────────────────────────────────────────────
 # Gemini Live prebuilt voices. Names are proper nouns — identical in every
 # language, so this list is safe to show verbatim in any locale.

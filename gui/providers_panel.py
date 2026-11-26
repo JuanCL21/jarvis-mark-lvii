@@ -369,20 +369,26 @@ class ProvidersOverlay(_HudOverlay):
             entry = self._edits.get(pid, {}).get("model")
         if entry is None or not isinstance(entry[0], QComboBox):
             return
-        box = entry[0]
+        box, field_obj = entry
         keep = self._combo_value(box)
         box.clear()
+        if not field_obj.required:
+            dflt = self._live_default(pid, field_obj.key)
+            box.addItem(f"— default ({dflt}) —" if dflt else "— default —", "")
         for value, label in items:
             box.addItem(str(label), str(value))
         # By value first; by label for a setting saved as a name before the
         # panel stored values, so it lands on the real entry instead of on text.
-        j = box.findData(keep)
-        if j < 0 and keep:
-            j = box.findText(keep)
-        if j >= 0:
-            box.setCurrentIndex(j)
-        elif keep:
-            box.setCurrentText(keep)
+        if keep == "" and not field_obj.required:
+            box.setCurrentIndex(0)
+        else:
+            j = box.findData(keep)
+            if j < 0 and keep:
+                j = box.findText(keep)
+            if j >= 0:
+                box.setCurrentIndex(j)
+            elif keep:
+                box.setCurrentText(keep)
         self._say(pid, f"{len(items)} model{'s' if len(items) != 1 else ''} "
                        f"found on this server — pick one above.", C.TEXT_DIM)
 
@@ -728,6 +734,10 @@ class ProvidersOverlay(_HudOverlay):
                     str(entry.get("values", {}).get("backend")
                         or stored.get(f.key, f.default) or "")), f)
                 continue
+            if (f.key in ("cpu_threads", "compute_type", "device", "download_root")
+                    and entry.get("local") is False):
+                carried[f.key] = (self._line(str(stored.get(f.key, f.default) or "")), f)
+                continue
             w = self._make_widget(pid, f, stored.get(f.key, f.default))
             if f.advanced:
                 advanced.append((f, w))
@@ -793,7 +803,8 @@ class ProvidersOverlay(_HudOverlay):
             w = self._combo()
             choices = list(self._live_choices(pid, f.key) or f.choices)
             if not f.required:
-                w.addItem("— default —", "")
+                dflt = self._live_default(pid, f.key)
+                w.addItem(f"— default ({dflt}) —" if dflt else "— default —", "")
             for c in choices:
                 w.addItem(str(c), str(c))
             w.setEditable(f.key in ("base_url", "model", "voice_id"))
@@ -974,6 +985,15 @@ class ProvidersOverlay(_HudOverlay):
         except Exception:
             return ()
 
+    def _live_default(self, pid: str, key: str) -> str:
+        try:
+            decl = self._registry.get_declaration(pid)
+            mod = __import__(f"providers.{decl['_module']}", fromlist=["default_for"])
+            fn = getattr(mod, "default_for", None)
+            return str(fn(key) or "").strip() if fn else ""
+        except Exception:
+            return ""
+
     @staticmethod
     def _combo_value(w: QComboBox) -> str:
         """What a dropdown stands for, as opposed to what it shows.
@@ -1085,16 +1105,22 @@ class ProvidersOverlay(_HudOverlay):
             self._say(pid, f"✓  {len(items)} found." if items else "None found.",
                       C.GREEN if items else C.TEXT_DIM)
             return
-        box = entry[0]
+        box, field_obj = entry
         if isinstance(box, QComboBox):
             keep = self._combo_value(box)
             box.clear()
+            if not field_obj.required:
+                dflt = self._live_default(pid, field_obj.key)
+                box.addItem(f"— default ({dflt}) —" if dflt else "— default —", "")
             for value, label in items:
                 box.addItem(str(label), str(value))
-            j = box.findData(keep)
-            if j < 0 and keep:
-                j = box.findText(keep)
-            box.setCurrentIndex(j if j >= 0 else 0)
+            if keep == "" and not field_obj.required:
+                box.setCurrentIndex(0)
+            else:
+                j = box.findData(keep)
+                if j < 0 and keep:
+                    j = box.findText(keep)
+                box.setCurrentIndex(j if j >= 0 else 0)
         else:
             self._say(pid, f"✓  {len(items)} available: "
                            f"{', '.join(str(v) for v, _ in items[:8])}", C.GREEN)

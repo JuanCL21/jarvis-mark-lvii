@@ -601,11 +601,17 @@ class PipelineEngine:
         t0 = time.monotonic()
         first = None
         total = 0
-        # The language the user was heard speaking, handed to a voice that has
-        # one per language. A voice that does not take the argument never sees
-        # it — this is the only place that knows both halves.
+        # The language the user was heard speaking, falling back to the
+        # configured assistant_language before any speech has been heard (e.g.
+        # typed turns or startup greetings).
         kwargs = {}
         language = getattr(self._stt, "detected_language", "")
+        if not language:
+            try:
+                from memory.config_manager import get_assistant_language
+                language = get_assistant_language()
+            except Exception:
+                language = ""
         if language and _accepts_language(self._tts):
             kwargs["language"] = language
         try:
