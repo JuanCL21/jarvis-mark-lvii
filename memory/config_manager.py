@@ -204,6 +204,10 @@ DEFAULT_PIPER_VOICES = {
     "en": "en_US-amy-medium",
     "es": "es_MX-ald-medium",
 }
+DEFAULT_KOKORO_VOICES = {
+    "en": "af_sky+bf_lily",
+    "es": "ef_dora",
+}
 
 
 def get_default_whisper_model(lang_code: str | None = None) -> str:
@@ -216,6 +220,12 @@ def get_default_piper_voice(lang_code: str | None = None) -> str:
     """Return the default Piper voice name mapped from assistant_language."""
     code = _normalize_language(lang_code) if lang_code is not None else get_assistant_language()
     return DEFAULT_PIPER_VOICES.get(code, "en_US-amy-medium")
+
+
+def get_default_kokoro_voice(lang_code: str | None = None) -> str:
+    """Return the default Kokoro voice name mapped from assistant_language."""
+    code = _normalize_language(lang_code) if lang_code is not None else get_assistant_language()
+    return DEFAULT_KOKORO_VOICES.get(code, "af_sky+bf_lily")
 
 
 # ── Assistant voice ──────────────────────────────────────────────────────────

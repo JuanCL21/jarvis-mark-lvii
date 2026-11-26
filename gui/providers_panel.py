@@ -363,10 +363,10 @@ class ProvidersOverlay(_HudOverlay):
         self._model_cache[pid] = list(items)
         if self.isHidden():
             return
-        key = "voice_id" if any(v != l for v, l in items) else "model"
-        entry = self._edits.get(pid, {}).get(key)
-        if entry is None:
-            entry = self._edits.get(pid, {}).get("model")
+        edits = self._edits.get(pid, {})
+        key = ("voice_id" if "voice_id" in edits
+               else ("voice" if "voice" in edits else "model"))
+        entry = edits.get(key)
         if entry is None or not isinstance(entry[0], QComboBox):
             return
         box, field_obj = entry
@@ -1092,7 +1092,9 @@ class ProvidersOverlay(_HudOverlay):
             if hasattr(inst, "models"):
                 items, key = [(m, m) for m in inst.models()], "model"
             elif hasattr(inst, "voices"):
-                items, key = list(inst.voices()), "voice_id"
+                edits = self._edits.get(pid, {})
+                key = "voice_id" if "voice_id" in edits else "voice"
+                items = list(inst.voices())
             else:
                 self._say(pid, "Nothing to list for this one.", C.TEXT_DIM)
                 return
