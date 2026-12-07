@@ -44,6 +44,9 @@ from gui.theme import (
     QAudioOutput,
     QGraphicsVideoItem,
     QMediaPlayer,
+    UI_BORDER_W,
+    UI_PAD,
+    UI_RADIUS,
     _DEFAULT_H,
     _DEFAULT_W,
     _LEFT_W,
@@ -89,7 +92,7 @@ from gui.providers_panel import (
 from PyQt6.QtWidgets import QGridLayout
 
 from gui.style import DISPLAY_CSS, btn_css, hud_font, px_font, scroll_css
-from gui.widgets import (ArcLogo, CommandFrame, DataRow, HeaderBar, HoloPanel, IconButton,
+from gui.widgets import (CommandFrame, DataRow, HeaderBar, HoloPanel, IconButton,
                          PanelText, RingGauge, RoutineRow, Sparkline, StateChip, StatusStrip,
                          TaskRow)
 
@@ -184,7 +187,7 @@ class MainWindow(QMainWindow):
 
         # Live camera container — replaces HUD when camera stream is active
         _cam_cont = QWidget()
-        _cam_cont.setStyleSheet("background: #000308;")
+        _cam_cont.setStyleSheet(f"background: {C.BG};")
         _cam_v = QVBoxLayout(_cam_cont)
         _cam_v.setContentsMargins(0, 0, 0, 0)
         _cam_v.setSpacing(0)
@@ -288,7 +291,7 @@ class MainWindow(QMainWindow):
         self._image_item.setVisible(False)
         self._video_scene.addItem(self._image_item)
         self._video_widget = QGraphicsView(self._video_scene)
-        self._video_widget.setStyleSheet("background: #000; border: none;")
+        self._video_widget.setStyleSheet(f"background: {C.BG}; border: none;")
         self._video_widget.setFrameShape(QGraphicsView.Shape.NoFrame)
         self._video_widget.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -1215,47 +1218,44 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         w = HeaderBar()
-        w.setFixedHeight(58)
+        w.setFixedHeight(56)
         self._header = w
         lay = QHBoxLayout(w)
-        lay.setContentsMargins(14, 6, 14, 8)
-        lay.setSpacing(10)
-        lay.addWidget(ArcLogo())
+        lay.setContentsMargins(UI_PAD, 6, UI_PAD, 6)
+        lay.setSpacing(8)
 
-        name_col = QVBoxLayout()
-        name_col.setSpacing(0)
-        display = self._assistant_name.upper()
-        self._title_lbl = QLabel(display)
-        self._title_lbl.setFont(px_font(19, QFont.Weight.Light, spacing=3.5))
-        self._title_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        self._title_lbl.setToolTip(self._subtitle(display))
-        name_col.addWidget(self._title_lbl)
-        self._sub_lbl = QLabel(f"{APP_VERSION}  ·  PERSONAL AI SYSTEM")
-        self._sub_lbl.setFont(px_font(9, QFont.Weight.DemiBold, spacing=2.2))
-        self._sub_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
-        name_col.addWidget(self._sub_lbl)
-        lay.addLayout(name_col)
-        lay.addSpacing(8)
+        # Equal-stretch left & right rails keep the central state indicator
+        # dead-centre while leaving ONLY Setup (gear) and Controls (sliders)
+        # flush on the top-left.
+        left_w = QWidget()
+        left_w.setStyleSheet("background: transparent;")
+        left_lay = QHBoxLayout(left_w)
+        left_lay.setContentsMargins(0, 0, 0, 0)
+        left_lay.setSpacing(8)
 
-        # Two drawers, and the split is by how often a thing is touched: the
-        # ones you set once behind the gear, the everyday switches behind the
-        # sliders. Separating them is what keeps each list short enough to
-        # read at a glance.
         self._drawer_btn = IconButton("gear", 32)
         self._drawer_btn.setCheckable(True)
         self._drawer_btn.setToolTip("Setup — things you set once")
         self._drawer_btn.clicked.connect(self._toggle_drawer)
-        lay.addWidget(self._drawer_btn)
+        left_lay.addWidget(self._drawer_btn)
+
         self._ctrl_btn = IconButton("sliders", 32)
         self._ctrl_btn.setCheckable(True)
         self._ctrl_btn.setToolTip("Controls — the everyday switches")
         self._ctrl_btn.clicked.connect(self._toggle_controls)
-        lay.addWidget(self._ctrl_btn)
-        lay.addStretch()
+        left_lay.addWidget(self._ctrl_btn)
+        left_lay.addStretch()
+        lay.addWidget(left_w, stretch=1)
 
         self._state_chip = StateChip()
-        lay.addWidget(self._state_chip)
-        lay.addStretch()
+        lay.addWidget(self._state_chip, stretch=0)
+
+        right_w = QWidget()
+        right_w.setStyleSheet("background: transparent;")
+        right_lay = QHBoxLayout(right_w)
+        right_lay.setContentsMargins(0, 0, 0, 0)
+        right_lay.setSpacing(8)
+        right_lay.addStretch()
 
         clock_col = QVBoxLayout()
         clock_col.setSpacing(0)
@@ -1266,15 +1266,17 @@ class MainWindow(QMainWindow):
         clock_col.addWidget(self._clock_lbl)
         self._date_lbl = QLabel("")
         self._date_lbl.setFont(px_font(9, QFont.Weight.DemiBold, spacing=1.6))
-        self._date_lbl.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
+        self._date_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
         clock_col.addWidget(self._date_lbl)
-        lay.addLayout(clock_col)
-        lay.addSpacing(4)
+        right_lay.addLayout(clock_col)
+        right_lay.addSpacing(4)
+
         self._fs_btn = IconButton("expand", 32)
         self._fs_btn.setToolTip("Fullscreen  [F11]")
         self._fs_btn.clicked.connect(self._toggle_fullscreen)
-        lay.addWidget(self._fs_btn)
+        right_lay.addWidget(self._fs_btn)
+        lay.addWidget(right_w, stretch=1)
         return w
 
     def _tick_clock(self):
@@ -1761,15 +1763,15 @@ class MainWindow(QMainWindow):
 
     def _position_quick_drawer(self):
         if hasattr(self, "_quick_drawer"):
-            self._place_drawer(self._quick_drawer, 12)
+            self._place_drawer(self._quick_drawer, UI_PAD)
 
     def _position_ctrl_drawer(self):
         # Under its own header button rather than under the other one's.
         if hasattr(self, "_ctrl_drawer"):
-            left = 12
+            left = UI_PAD
             try:
-                left = max(12, self._ctrl_btn.mapTo(self.centralWidget(),
-                                                    QPoint(0, 0)).x() - 8)
+                left = max(UI_PAD, self._ctrl_btn.mapTo(self.centralWidget(),
+                                                        QPoint(0, 0)).x())
             except Exception:
                 pass
             self._place_drawer(self._ctrl_drawer, left)
@@ -2159,7 +2161,7 @@ class MainWindow(QMainWindow):
             field.setStyleSheet(f"""
                 QLineEdit {{
                     background: {C.PANEL2}; color: {C.WHITE};
-                    border: 1px solid {C.BORDER}; border-radius: 2px; padding: 4px 7px;
+                    border: {UI_BORDER_W}px solid {C.BORDER}; border-radius: {UI_RADIUS}px; padding: 4px 7px;
                 }}
                 QLineEdit:focus {{ border-color: {C.PRI_DIM}; }}
             """)
@@ -2501,33 +2503,29 @@ class MainWindow(QMainWindow):
     def _refresh_hud_btn(self):
         from memory.config_manager import get_hud_style
         face = get_hud_style() == "face"
-        # Neither state is "off", so both read as active — this is a choice
-        # between two things, not a switch with a disabled side.
-        self._hud_btn.setText("🧑  HUD: ANIMATED FACE" if face
-                              else "◉  HUD: REACTOR CORE")
+        self._hud_btn.setText("◈  AVATAR: CARA" if face
+                              else "◉  AVATAR: ORBE")
         self._hud_btn.setStyleSheet(btn_css("choice"))
         self._hud_btn.setToolTip(
-            "An animated head that speaks your words and shows what JARVIS is "
-            "doing. Tap to switch to the reactor core."
+            "Modo CARA (render 3D temporal). Pulsa para cambiar al modo ORBE "
+            "de bajo consumo (Connecting web) y liberar el render 3D."
             if face else
-            "A 3-D reactor core that turns with the state and moves with your "
-            "voice. Tap to switch to the animated head.")
+            "Modo ORBE de bajo consumo (Connecting web). Pulsa para volver al "
+            "modo CARA (render 3D).")
 
     def _toggle_hud_style(self):
-        """Swap the centrepiece. Both objects stay in memory, so the change is
-        instant and switching back costs nothing."""
+        """Swap live between 3D Face mode and low-power Orb mode without reloading."""
         from memory.config_manager import get_hud_style, save_hud_style
-        want = "core" if get_hud_style() == "face" else "face"
+        want = "orb" if get_hud_style() == "face" else "face"
         save_hud_style(want)
         try:
-            self.hud.hud_style = want
-            self.hud.update()
+            self.hud.set_hud_style(want)
         except Exception:
             pass
         self._refresh_hud_btn()
         self._log.append_log(
-            "SYS: HUD switched to the animated face." if want == "face"
-            else "SYS: HUD switched to the reactor core.")
+            "SYS: Avatar switched to CARA (3D face)." if want == "face"
+            else "SYS: Avatar switched to ORBE (Connecting web, low-power).")
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,
@@ -2672,8 +2670,9 @@ class MainWindow(QMainWindow):
         self._assistant_name = name.strip() or "JARVIS"
         display = self._assistant_name.upper()
         self.setWindowTitle(f"{display} — {APP_VERSION}")
-        self._title_lbl.setText(display)
-        self._title_lbl.setToolTip(self._subtitle(display))
+        if getattr(self, "_title_lbl", None) is not None:
+            self._title_lbl.setText(display)
+            self._title_lbl.setToolTip(self._subtitle(display))
         self._log._ai_name_lc = self._assistant_name.lower()
         self.hud._assistant_name = display
 

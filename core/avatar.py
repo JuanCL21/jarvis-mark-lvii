@@ -29,8 +29,8 @@ import math
 import random
 
 import numpy as np
-from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF, QRadialGradient
+from PyQt6.QtCore import QLineF, QPointF, Qt
+from PyQt6.QtGui import QBrush, QColor, QPainter, QPen, QPolygonF
 
 from core.avatar_mesh import JAW_MAX, JAW_PIVOT, get_head_mesh
 
@@ -151,6 +151,7 @@ class HoloAvatar:
 
         self._lut_cache: list = []
         self._lut_key = None
+        self._released = False
 
         n = self._v0.shape[0]
         self._v = np.empty((n, 3), dtype=np.float32)
@@ -260,6 +261,8 @@ class HoloAvatar:
         microphone path uses. `v_seq` is every schedule frame the last rendered
         frame spanned, so no closure is lost when the paint rate drops.
         """
+        if self._released:
+            return
         dt = max(0.001, min(0.10, float(dt)))
         self._t += dt
         t = self._t
@@ -477,6 +480,19 @@ class HoloAvatar:
             self._lut_key = key
         return self._lut_cache
 
+    def release(self) -> None:
+        """Drop all geometry buffers and brush caches so low-power Orb mode
+        holds zero 3D-face resources in memory."""
+        if self._released:
+            return
+        self._released = True
+        self._lut_cache = []
+        self._lut_key = None
+        for attr in ("_v0", "_n0", "_jaw", "_brow_w", "_lips_w", "_lip_c",
+                     "_fade", "_f", "_fgroup", "_fa", "_fb", "_fc",
+                     "_e0", "_e1", "_lm", "_lip_up", "_v"):
+            setattr(self, attr, None)
+
     def paint(self, p: QPainter, cx: float, cy: float, r: float,
               primary: QColor, accent: QColor, bg: QColor | None = None) -> None:
         """Draw the avatar with its head centre at (cx, cy).
@@ -484,20 +500,12 @@ class HoloAvatar:
         `r` is the head's half-height in pixels — the caller owns the layout, so
         the HUD can fit the head to whatever room the status line leaves it.
         """
+        if self._released or self._v0 is None:
+            return
         if bg is None:
             bg = QColor(0, 0, 0)
         amp = self._glow
         verts, norms = self._pose()
-
-        # ── aura ────────────────────────────────────────────────────────────
-        ar = r * 1.95
-        grad = QRadialGradient(cx, cy, ar)
-        grad.setColorAt(0.00, _c(primary, 34 + 66 * amp))
-        grad.setColorAt(0.38, _c(primary, 20 + 40 * amp))
-        grad.setColorAt(1.00, _c(primary, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(grad))
-        p.drawEllipse(QRectF(cx - ar, cy - ar, ar * 2, ar * 2))
 
         # ── project ─────────────────────────────────────────────────────────
         w = _CAM_D - verts[:, 2]

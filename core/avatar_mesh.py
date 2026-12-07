@@ -349,3 +349,9 @@ def get_head_mesh() -> dict:
     if _CACHE is None:
         _CACHE = build_head()
     return _CACHE
+
+
+def clear_head_mesh_cache() -> None:
+    """Release the cached head mesh arrays when the 3D face mode is inactive."""
+    global _CACHE
+    _CACHE = None

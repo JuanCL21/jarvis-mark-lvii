@@ -295,23 +295,22 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
-HUD_STYLES = ("face", "core")
+HUD_STYLES = ("face", "orb")
+_HUD_STYLE_ALIASES = {"core": "orb", "cara": "face", "orbe": "orb"}
 
 
 def get_hud_style() -> str:
-    """Which centrepiece the HUD draws: the animated head, or the reactor core.
-
-    Taste, not capability — both render in the same software painter and cost
-    about the same. Defaults to the head because that is what MARK LIV shipped
-    with; anyone who preferred the older look can switch back in ⚙ and the
-    choice survives a restart.
-    """
+    """Which centrepiece the HUD draws: the 3D face (`face`) or the low-power
+    orb (`orb`). Legacy `"core"` values map cleanly to `"orb"` so existing
+    configs upgrade without breaking."""
     v = str(load_api_keys().get("hud_style", "face")).strip().lower()
+    v = _HUD_STYLE_ALIASES.get(v, v)
     return v if v in HUD_STYLES else "face"
 
 
 def save_hud_style(style: str) -> None:
     s = str(style or "").strip().lower()
+    s = _HUD_STYLE_ALIASES.get(s, s)
     _save_flag("hud_style", s if s in HUD_STYLES else "face")
 
 
