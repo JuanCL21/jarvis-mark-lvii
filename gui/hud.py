@@ -62,9 +62,27 @@ class HudCanvas(QWidget):
             initial_style = "face"
         self.set_hud_style(initial_style)
 
+        self._paused = False
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(16)
+
+    @property
+    def is_paused(self) -> bool:
+        return self._paused
+
+    def set_paused(self, paused: bool) -> None:
+        """Pause/resume the 60 FPS orb/face render timer (low-power minimized mode)."""
+        want = bool(paused)
+        if want == self._paused:
+            return
+        self._paused = want
+        if want:
+            self._tmr.stop()
+        else:
+            self._step_t = time.time()
+            self._tmr.start(16)
+            self.update()
 
     @property
     def hud_style(self) -> str:

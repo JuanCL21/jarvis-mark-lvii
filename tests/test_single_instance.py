@@ -8,12 +8,7 @@ from PyQt6.QtWidgets import QApplication
 from core.single_instance import SingleInstanceGuard
 
 
-def _ensure_qapp():
-    return QApplication.instance() or QApplication([])
-
-
-def test_single_instance_blocks_second_and_triggers_activate():
-    app = _ensure_qapp()
+def test_single_instance_blocks_second_and_triggers_activate(qapp):
     name = f"jarvis-test-inst-{secrets.token_hex(6)}"
 
     activated = []
@@ -25,7 +20,7 @@ def test_single_instance_blocks_second_and_triggers_activate():
 
         # Second instance must detect the first, signal it, and return False
         assert second.acquire() is False
-        app.processEvents()
+        qapp.processEvents()
         assert activated == [True]
     finally:
         second.release()

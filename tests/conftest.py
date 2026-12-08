@@ -23,6 +23,14 @@ def _sha256(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+@pytest.fixture(scope="session")
+def qapp():
+    """Keep a single QApplication alive for the whole pytest session."""
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
 @pytest.fixture(scope="session", autouse=True)
 def guard_real_long_term_memory():
     """Verify the test suite never mutates the user's real long_term.json."""

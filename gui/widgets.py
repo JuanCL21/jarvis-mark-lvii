@@ -304,6 +304,7 @@ class FileDropZone(QWidget):
         self._hovering  = False
         self._drag_over = False
         self._dash_offset = 0.0
+        self._anim_paused = False
         self._anim_tmr = QTimer(self)
         self._anim_tmr.timeout.connect(self._animate)
         self._anim_tmr.start(40)
@@ -312,6 +313,16 @@ class FileDropZone(QWidget):
         layout.setSpacing(0)
         self._canvas = _DropCanvas(self)
         layout.addWidget(self._canvas)
+
+    def set_paused(self, paused: bool) -> None:
+        want = bool(paused)
+        if want == self._anim_paused:
+            return
+        self._anim_paused = want
+        if want:
+            self._anim_tmr.stop()
+        else:
+            self._anim_tmr.start(40)
 
     def _animate(self):
         # The marching-ants dashed border is only meaningful while the user is

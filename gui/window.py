@@ -17,7 +17,7 @@ from pathlib import Path
 import psutil
 
 from PyQt6.QtCore import (
-    QEasingCurve, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
+    QEasingCurve, QEvent, QLineF, QMimeData, QObject, QParallelAnimationGroup, QPointF,
     QPoint, QPropertyAnimation, QRect, QRectF, QSize, QSizeF, Qt, QTimer,
     QUrl, pyqtSignal,
 )
@@ -385,6 +385,10 @@ class MainWindow(QMainWindow):
 
         self._log._ai_name_lc = self._assistant_name.lower()
 
+        self._low_power = False
+        self._metric_normal_ms = 2000
+        self._metric_low_power_ms = 5000
+
         self._clock_tmr = QTimer(self)
         self._clock_tmr.timeout.connect(self._tick_clock)
         self._clock_tmr.start(1000)
@@ -393,7 +397,7 @@ class MainWindow(QMainWindow):
         # Metric update timer
         self._metric_tmr = QTimer(self)
         self._metric_tmr.timeout.connect(self._update_metrics)
-        self._metric_tmr.start(2000)
+        self._metric_tmr.start(self._metric_normal_ms)
         self._update_metrics()
 
         self._log_sig.connect(self._log.append_log)
@@ -2963,6 +2967,49 @@ class MainWindow(QMainWindow):
         self._apply_state("LISTENING")
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
+
+    def set_low_power(self, enabled: bool) -> None:
+        """Pause HUD/widget animations and throttle meters to 5 s when minimized or hidden."""
+        want = bool(enabled)
+        if want == getattr(self, "_low_power", False):
+            return
+        self._low_power = want
+        try:
+            if hasattr(self, "hud") and self.hud is not None:
+                self.hud.set_paused(want)
+            if hasattr(self, "_drop_zone") and hasattr(self._drop_zone, "set_paused"):
+                self._drop_zone.set_paused(want)
+            if hasattr(self, "_metric_tmr"):
+                self._metric_tmr.setInterval(
+                    self._metric_low_power_ms if want else self._metric_normal_ms
+                )
+            if hasattr(self, "_tasks_tmr"):
+                self._tasks_tmr.setInterval(5000 if want else 2000)
+            if hasattr(self, "_clock_tmr"):
+                if want:
+                    self._clock_tmr.stop()
+                else:
+                    self._clock_tmr.start(1000)
+                    self._tick_clock()
+            if not want:
+                self._update_metrics()
+        except Exception as e:
+            print(f"[UI] set_low_power({want}) error: {e}")
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            minimized = bool(self.windowState() & Qt.WindowState.WindowMinimized)
+            self.set_low_power(minimized or not self.isVisible())
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.set_low_power(True)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        minimized = bool(self.windowState() & Qt.WindowState.WindowMinimized)
+        self.set_low_power(minimized)
 
     def bring_to_front(self) -> None:
         """Restore the window (from minimized or system tray) and bring it to front."""
