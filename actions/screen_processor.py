@@ -92,18 +92,83 @@ def _compress(img_bytes: bytes, source_format: str = "PNG") -> tuple[bytes, str]
         return img_bytes, f"image/{source_format.lower()}"
 
 
-def _capture_screen() -> tuple[bytes, str]:
-
+def _capture_screen_mss() -> bytes:
     if not _MSS:
-        raise RuntimeError("mss is not installed. Run: pip install mss")
-
+        raise RuntimeError("mss is not installed")
     with mss.mss() as sct:
         monitors = sct.monitors          # [0] = all combined, [1..n] = real screens
         target   = monitors[1] if len(monitors) > 1 else monitors[0]
         shot     = sct.grab(target)
-        png      = mss.tools.to_png(shot.rgb, shot.size)
+        return mss.tools.to_png(shot.rgb, shot.size)
 
-    return _compress(png, "PNG")
+
+def _capture_screen_imagegrab() -> bytes:
+    if not _PIL:
+        raise RuntimeError("Pillow is not installed")
+    import PIL.ImageGrab
+    img = PIL.ImageGrab.grab()
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _capture_screen_powershell() -> bytes:
+    """Windows-only last-resort screenshot via PowerShell/.NET CopyFromScreen."""
+    if sys.platform != "win32":
+        raise RuntimeError("PowerShell/.NET screenshot fallback is Windows-only")
+    import subprocess
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(prefix="jarvis_scr_", suffix=".png", delete=False) as tf:
+        tmp_path = Path(tf.name)
+    try:
+        ps_path = str(tmp_path).replace("'", "''")
+        ps_cmd = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+            "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+            "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
+            "$g = [System.Drawing.Graphics]::FromImage($bmp); "
+            "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+            f"$bmp.Save('{ps_path}', [System.Drawing.Imaging.ImageFormat]::Png); "
+            "$g.Dispose(); $bmp.Dispose()"
+        )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=10, creationflags=creationflags,
+        )
+        if res.returncode != 0 or not tmp_path.exists() or tmp_path.stat().st_size == 0:
+            raise RuntimeError(res.stderr.strip() or f"powershell exited {res.returncode}")
+        return tmp_path.read_bytes()
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _capture_screen() -> tuple[bytes, str]:
+    errors: list[str] = []
+    backends = [
+        ("mss", _capture_screen_mss),
+        ("PIL.ImageGrab", _capture_screen_imagegrab),
+    ]
+    if sys.platform == "win32":
+        backends.append(("PowerShell/.NET", _capture_screen_powershell))
+
+    for name, fn in backends:
+        try:
+            png = fn()
+            if png:
+                if name != "mss":
+                    print(f"[Vision] Screen captured via fallback ({name})")
+                return _compress(png, "PNG")
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+            print(f"[Vision] ⚠️  Screen capture via {name} failed: {e}")
+
+    raise RuntimeError("All screen capture backends failed: " + "; ".join(errors))
 
 
 def _cv2_backend() -> int:
