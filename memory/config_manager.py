@@ -14,6 +14,34 @@ def get_base_dir() -> Path:
 BASE_DIR    = get_base_dir()
 CONFIG_DIR  = BASE_DIR / "config"
 CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+ENV_FILE    = BASE_DIR / ".env"
+
+
+def _load_dotenv_once() -> None:
+    """Load key=value pairs from .env into os.environ without overriding existing vars."""
+    if not ENV_FILE.exists():
+        return
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(ENV_FILE, override=False)
+        return
+    except Exception:
+        pass
+    try:
+        for raw in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
+    except Exception:
+        pass
+
+
+_load_dotenv_once()
 
 def ensure_config_dir() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -114,6 +142,9 @@ def load_api_keys() -> dict:
     return {}
 
 def get_gemini_key() -> str | None:
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
     return load_api_keys().get("gemini_api_key")
 
 def is_configured() -> bool:

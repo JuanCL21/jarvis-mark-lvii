@@ -14,6 +14,7 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 *credentials*.json
 .env
 .env.*
+!.env.example
 
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
@@ -43,7 +44,9 @@ ENV/
 Thumbs.db
 desktop.ini
 
-# ── Runtime output ────────────────────────────────────────────────────────────
+# ── Runtime output & local models ─────────────────────────────────────────────
+models/
+providers/voices/
 *.log
 logs/
 downloads/

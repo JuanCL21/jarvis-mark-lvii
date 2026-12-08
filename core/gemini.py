@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -381,11 +382,15 @@ def api_key(refresh: bool = False) -> str:
     with _key_lock:
         if _cached_key is not None and not refresh:
             return _cached_key
-        try:
-            data = json.loads(_KEY_FILE.read_text(encoding="utf-8"))
-            new_key = str(data.get("gemini_api_key") or "")
-        except Exception:
-            new_key = ""
+        env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if env_key:
+            new_key = env_key
+        else:
+            try:
+                data = json.loads(_KEY_FILE.read_text(encoding="utf-8"))
+                new_key = str(data.get("gemini_api_key") or "")
+            except Exception:
+                new_key = ""
         if _cached_key is not None and new_key != _cached_key:
             # What a model answered to the old key says nothing about the new one.
             with _cool_lock:
