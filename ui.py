@@ -119,6 +119,9 @@ class JarvisUI:
     def current_file(self) -> str | None:
         return self._win._drop_zone.current_file()
 
+    def bring_to_front(self) -> None:
+        self._win.bring_to_front()
+
     @property
     def on_text_command(self):
         return self._win.on_text_command

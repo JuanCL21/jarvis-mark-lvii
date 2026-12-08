@@ -3131,7 +3131,20 @@ def _exit_process(code: int = 0) -> None:
 
 
 def main():
+    from PyQt6.QtWidgets import QApplication
+    from ui import _apply_ui_scale
+    from core.single_instance import SingleInstanceGuard
+
+    _apply_ui_scale()
+    _app = QApplication.instance() or QApplication(sys.argv)
+
+    guard = SingleInstanceGuard()
+    if not guard.acquire():
+        print("[JARVIS] Already running — brought existing window to front.")
+        sys.exit(0)
+
     ui = JarvisUI("face.png")
+    guard.set_activate_callback(ui.bring_to_front)
     holder: dict = {}
 
     def runner():
@@ -3153,6 +3166,7 @@ def main():
             jarvis.finish()
         except Exception as e:
             print(f"[JARVIS] finish: {e!r}")
+    guard.release()
     _exit_process(0)
 
 if __name__ == "__main__":

@@ -2964,6 +2964,30 @@ class MainWindow(QMainWindow):
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 
+    def bring_to_front(self) -> None:
+        """Restore the window (from minimized or system tray) and bring it to front."""
+        try:
+            state = self.windowState()
+            if state & Qt.WindowState.WindowMinimized:
+                self.setWindowState((state & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive)
+            self.show()
+            if self.isMinimized():
+                self.showNormal()
+            self.raise_()
+            self.activateWindow()
+            if sys.platform == "win32":
+                try:
+                    import ctypes
+                    hwnd = int(self.winId())
+                    user32 = ctypes.windll.user32
+                    if user32.IsIconic(hwnd):
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    user32.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[UI] bring_to_front failed: {e}")
+
     def closeEvent(self, event) -> None:
         """Hide window immediately on close so shutdown summary runs silently
         in the background without keeping a frozen window on screen."""
