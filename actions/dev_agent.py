@@ -298,19 +298,34 @@ def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
         return f"Install error (non-fatal): {e}"
 
 def _open_vscode(project_dir: Path) -> bool:
-    vscode_candidates = [
-        "code",
-        rf"C:\Users\{Path.home().name}\AppData\Local\Programs\Microsoft VS Code\bin\code.cmd",
-        r"C:\Program Files\Microsoft VS Code\bin\code.cmd",
-    ]
+    import os
+    import shutil
+
+    vscode_candidates: list[str] = []
+    which_code = shutil.which("code")
+    if which_code:
+        vscode_candidates.append(which_code)
+    if sys.platform == "win32":
+        local_app = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        prog_files = Path(os.environ.get("ProgramFiles") or r"C:\Program Files")
+        for cand in (
+            local_app / "Programs" / "Microsoft VS Code" / "bin" / "code.cmd",
+            prog_files / "Microsoft VS Code" / "bin" / "code.cmd",
+        ):
+            if cand.exists():
+                vscode_candidates.append(str(cand))
+
     for cmd in vscode_candidates:
         try:
-            subprocess.Popen(
-                [cmd, str(project_dir)],
-                shell=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
+            argv = (
+                ["cmd", "/c", cmd, str(project_dir)]
+                if sys.platform == "win32" and cmd.lower().endswith((".cmd", ".bat"))
+                else [cmd, str(project_dir)]
             )
+            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            if sys.platform == "win32":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen(argv, **kwargs)
             time.sleep(1.5)
             print(f"[DevAgent] 💻 VSCode opened: {project_dir}")
             return True

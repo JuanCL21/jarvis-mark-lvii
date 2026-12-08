@@ -209,12 +209,25 @@ Fixed code:"""
 
 
 def _run_file(path: Path, args: list, timeout: int) -> str:
+    import os
+    import shutil
+
+    bash_cmd = shutil.which("bash")
+    if not bash_cmd and sys.platform == "win32":
+        for cand in (
+            Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Git" / "bin" / "bash.exe",
+            Path(os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)") / "Git" / "bin" / "bash.exe",
+        ):
+            if cand.exists():
+                bash_cmd = str(cand)
+                break
+
     interpreters = {
         ".py":  [sys.executable],
         ".js":  ["node"],
         ".ts":  ["ts-node"],
-        ".sh":  ["bash"],
-        ".ps1": ["powershell", "-File"],
+        ".sh":  [bash_cmd or "bash"],
+        ".ps1": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
         ".rb":  ["ruby"],
         ".php": ["php"],
     }

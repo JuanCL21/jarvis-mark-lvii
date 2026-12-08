@@ -28,9 +28,13 @@ def _get_os() -> str:
 
 
 def _scripts_dir() -> Path:
-    d = Path.home() / ".jarvis" / "reminders"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    try:
+        from config import get_user_data_dir
+        return get_user_data_dir("reminders", legacy_home_dir=".jarvis")
+    except Exception:
+        d = Path.home() / ".jarvis" / "reminders"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
 
 def _sanitise(text: str, max_len: int = 200) -> str:
@@ -53,17 +57,48 @@ message = {msg_literal}
 notified = False
 
 try:
-    from plyer import notification
-    notification.notify(title="J.A.R.V.I.S Reminder", message=message, timeout=15)
+    from winotify import Notification
+    toast = Notification(app_id="J.A.R.V.I.S", title="J.A.R.V.I.S Reminder", msg=message)
+    toast.show()
     notified = True
 except Exception:
     pass
 
 if not notified:
     try:
+        from plyer import notification
+        notification.notify(title="J.A.R.V.I.S Reminder", message=message, timeout=15)
+        notified = True
+    except Exception:
+        pass
+
+if not notified:
+    try:
         from win10toast import ToastNotifier
         ToastNotifier().show_toast("J.A.R.V.I.S Reminder", message, duration=15, threaded=False)
         notified = True
+    except Exception:
+        pass
+
+if not notified:
+    try:
+        import subprocess
+        ps_msg = message.replace("'", "''")
+        ps = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; "
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; "
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; "
+            "$xml.LoadXml('<toast><visual><binding template=\\"ToastText02\\"><text id=\\"1\\">J.A.R.V.I.S Reminder</text><text id=\\"2\\">' + '" + ps_msg + "' + '</text></binding></visual></toast>'); "
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); "
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('J.A.R.V.I.S').Show($toast)"
+        )
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if r.returncode == 0:
+            notified = True
     except Exception:
         pass
 

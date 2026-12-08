@@ -752,13 +752,17 @@ def toggle_wifi():
             capture_output=True)
     elif _OS == "Windows":
         try:
-            subprocess.run(
-                ["powershell", "-Command",
-                 "$adapter = Get-NetAdapter | Where-Object {$_.PhysicalMediaType -eq 'Native 802.11'};"
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "$adapter = Get-NetAdapter | Where-Object {$_.PhysicalMediaType -eq 'Native 802.11'} | Select-Object -First 1;"
+                 "if (-not $adapter) { Write-Error 'No Wi-Fi adapter found'; exit 1 };"
                  "if ($adapter.Status -eq 'Up') { Disable-NetAdapter -Name $adapter.Name -Confirm:$false }"
                  "else { Enable-NetAdapter -Name $adapter.Name -Confirm:$false }"],
-                capture_output=True, timeout=10, **_WIN_HIDE
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=10, **_WIN_HIDE
             )
+            if r.returncode != 0 and r.stderr.strip():
+                print(f"[Settings] toggle_wifi Windows notice (may require Administrator): {r.stderr.strip()[:160]}")
         except Exception as e:
             print(f"[Settings] toggle_wifi Windows failed: {e}")
     else:
@@ -781,7 +785,7 @@ def restart_computer():
 
 def shutdown_computer():
     if _OS == "Windows":
-        subprocess.run(["shutdown", "/s", "/t", "10"], capture_output=True)
+        subprocess.run(["shutdown", "/s", "/t", "10"], capture_output=True, **_WIN_HIDE)
     elif _OS == "Darwin":
         subprocess.run(["osascript", "-e",
             'tell application "System Events" to shut down'],

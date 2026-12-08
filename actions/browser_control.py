@@ -694,10 +694,17 @@ class _BrowserSession:
         channel     = self._spec["channel"]
         engine_obj  = getattr(self._pw, engine_name)
 
+        def _jarvis_profile_dir(name: str) -> str:
+            try:
+                from config import get_user_data_dir
+                p = get_user_data_dir("profiles", name, legacy_home_dir=".jarvis_profiles")
+            except Exception:
+                p = Path.home() / ".jarvis_profiles" / name
+                p.mkdir(parents=True, exist_ok=True)
+            return str(p)
+
         if engine_name == "firefox":
-            profile = _firefox_profile_dir() or str(
-                Path.home() / ".jarvis_profiles" / "firefox"
-            )
+            profile = _firefox_profile_dir() or _jarvis_profile_dir("firefox")
             kwargs: dict = {
                 "headless":    False,
                 "slow_mo":     0,
@@ -711,8 +718,7 @@ class _BrowserSession:
                 self._context = await engine_obj.launch_persistent_context(profile, **kwargs)
             except Exception as e:
                 print(f"[Browser] Firefox real profile failed ({e}), using JARVIS profile")
-                jarvis = str(Path.home() / ".jarvis_profiles" / "firefox_jarvis")
-                Path(jarvis).mkdir(parents=True, exist_ok=True)
+                jarvis = _jarvis_profile_dir("firefox_jarvis")
                 self._context = await engine_obj.launch_persistent_context(jarvis, **kwargs)
 
             self._page = await self._adopt_page()
@@ -720,8 +726,7 @@ class _BrowserSession:
             return
 
         if engine_name == "webkit":
-            safari_profile = str(Path.home() / ".jarvis_profiles" / "safari")
-            Path(safari_profile).mkdir(parents=True, exist_ok=True)
+            safari_profile = _jarvis_profile_dir("safari")
             kwargs = {
                 "headless":    False,
                 "slow_mo":     0,
@@ -795,8 +800,7 @@ class _BrowserSession:
         # profile / newer Chrome versions block the real profile under
         # automation). Fall back to a persistent JARVIS automation profile —
         # accounts logged in here once stay logged in on later sessions too.
-        jarvis_profile = str(Path.home() / ".jarvis_profiles" / self.browser_name)
-        Path(jarvis_profile).mkdir(parents=True, exist_ok=True)
+        jarvis_profile = _jarvis_profile_dir(self.browser_name)
         print(f"[Browser] Retrying with JARVIS profile: {jarvis_profile}")
 
         try:

@@ -56,11 +56,12 @@ def _platform_os() -> str:
     )
 
 def _get_os() -> str:
-    return _load_config().get("os_system", _platform_os()).lower()
+    return _platform_os()
 
 
 def _get_api_key() -> str:
-    return _load_config().get("gemini_api_key", "")
+    import os
+    return os.environ.get("GEMINI_API_KEY", "").strip() or _load_config().get("gemini_api_key", "")
 
 _SAFE_SCREENSHOT_ROOTS = (
     Path.home(),
