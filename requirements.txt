@@ -18,6 +18,8 @@ google-genai>=2.8.0,<3
 # directly, and a package you import is a package you depend on — relying on
 # somebody else's transitive dependency works right up until they drop it.
 httpx>=0.27,<1
+python-dotenv>=1.0,<2
+kokoro-onnx>=0.4,<1
 
 # ── Web search & browser control ──────────────────────────────────────────────
 requests>=2.31,<3
@@ -76,6 +78,7 @@ pygetwindow                  # game_updater, chat_takeover — window geometry
 # ── Windows-only (pip skips these automatically on macOS / Linux) ─────────────
 comtypes;   sys_platform == "win32"
 pycaw;      sys_platform == "win32"
+winotify>=1.1,<2; sys_platform == "win32"
 win10toast; sys_platform == "win32"
 pywin32;    sys_platform == "win32"
 wmi;        sys_platform == "win32"

@@ -51,28 +51,40 @@ _MODELS: dict[tuple[str, int], object] = {}
 _MODEL_LOCK = threading.Lock()
 
 
+def _repo_models_dir() -> Path:
+    """Default gitignored models/kokoro folder relative to the project root."""
+    custom_root = os.environ.get("JARVIS_MODELS_DIR", "").strip()
+    if custom_root:
+        return Path(custom_root).expanduser() / "kokoro"
+    return Path(__file__).resolve().parent.parent / "models" / "kokoro"
+
+
 def _writable_model_dir() -> Path:
     """Preferred writable folder for Kokoro ONNX files, with user-data fallback."""
-    here = Path(__file__).resolve().parent / "voices" / "kokoro"
-    try:
-        here.mkdir(parents=True, exist_ok=True)
-        probe = here / ".writable"
-        probe.write_text("", encoding="utf-8")
-        probe.unlink()
-        return here
-    except Exception:
-        pass
+    for cand in (
+        _repo_models_dir(),
+        Path(__file__).resolve().parent / "voices" / "kokoro",
+    ):
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            probe = cand / ".writable"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+            return cand
+        except Exception:
+            pass
 
     import platform
 
     system = platform.system()
     if system == "Windows":
-        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        root = Path(os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Roaming")
+        fallback = root / "Jarvis" / "models" / "kokoro"
     elif system == "Darwin":
-        root = Path.home() / "Library" / "Application Support"
+        fallback = Path.home() / "Library" / "Application Support" / "MarkAssistant" / "kokoro-voices"
     else:
         root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    fallback = root / "MarkAssistant" / "kokoro-voices"
+        fallback = root / "MarkAssistant" / "kokoro-voices"
     try:
         fallback.mkdir(parents=True, exist_ok=True)
     except Exception:
@@ -93,13 +105,16 @@ def resolve_model_dir(custom_dir: str = "") -> Path:
     custom = (custom_dir or "").strip()
     if custom:
         return Path(custom).expanduser()
-    writable = _writable_model_dir()
-    if (writable / MODEL_FILENAME).exists() and (writable / VOICES_FILENAME).exists():
-        return writable
+    for cand in (
+        _repo_models_dir(),
+        Path(__file__).resolve().parent / "voices" / "kokoro",
+    ):
+        if _files_present(cand):
+            return cand
     sibling = _sibling_model_dir()
     if sibling is not None:
         return sibling
-    return writable
+    return _writable_model_dir()
 
 
 def _files_present(folder: Path) -> bool:
