@@ -2964,4 +2964,20 @@ class MainWindow(QMainWindow):
         self._assistant_name = _read_full_config().get("assistant_name", "JARVIS") or "JARVIS"
         self._log.append_log(f"SYS: Initialised. OS={os_name.upper()}. {self._assistant_name} online.")
 
+    def closeEvent(self, event) -> None:
+        """Hide window immediately on close so shutdown summary runs silently
+        in the background without keeping a frozen window on screen."""
+        try:
+            self.hide()
+            if hasattr(self, "hud") and self.hud is not None:
+                self.hud.close()
+            app = QApplication.instance()
+            if app is not None:
+                app.processEvents()
+                app.quit()
+        except Exception:
+            pass
+        event.accept()
+        super().closeEvent(event)
+
 

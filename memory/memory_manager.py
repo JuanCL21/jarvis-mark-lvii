@@ -476,3 +476,42 @@ def pop_last_session() -> dict | None:
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")
             return None
+
+
+PENDING_SESSION_PATH = MEMORY_PATH.parent / "pending_session.json"
+
+
+def save_pending_session(turns: list[str], language: str = "") -> None:
+    """Persist raw conversation turns locally when end-of-session summary times out
+    or fails, so the next startup can summarize it without blocking exit."""
+    cleaned = [str(t) for t in (turns or []) if str(t).strip()][-40:]
+    if not cleaned:
+        return
+    with _lock:
+        try:
+            PENDING_SESSION_PATH.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "date": datetime.now().strftime("%Y-%m-%d"),
+                "language": language or "",
+                "turns": cleaned,
+            }
+            tmp = PENDING_SESSION_PATH.with_name(PENDING_SESSION_PATH.name + ".tmp")
+            tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(PENDING_SESSION_PATH)
+            print(f"[Memory] Saved raw session ({len(cleaned)} turns) for next startup summary.")
+        except Exception as e:
+            print(f"[Memory] ⚠️ save_pending_session error: {e}")
+
+
+def pop_pending_session() -> dict | None:
+    """Load and remove any pending raw session saved on a previous exit."""
+    with _lock:
+        if not PENDING_SESSION_PATH.exists():
+            return None
+        try:
+            data = json.loads(PENDING_SESSION_PATH.read_text(encoding="utf-8"))
+            PENDING_SESSION_PATH.unlink(missing_ok=True)
+            return data if isinstance(data, dict) else None
+        except Exception as e:
+            print(f"[Memory] ⚠️ pop_pending_session error: {e}")
+            return None

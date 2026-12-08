@@ -62,6 +62,7 @@ from ui import JarvisUI
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
+    save_pending_session, pop_pending_session,
     search_memory, set_trim_notifier,
 )
 
@@ -940,9 +941,9 @@ class JarvisLive:
 
     async def _wrap_up(self) -> None:
         try:
-            await asyncio.wait_for(self._save_session_summary(), timeout=12)
+            await asyncio.wait_for(self._save_session_summary(timeout_s=7.5), timeout=8.0)
         except Exception as e:
-            print(f"[JARVIS] session summary not saved on exit: {e!r}")
+            print(f"[JARVIS] session summary cut short on exit: {e!r}")
 
     def _stop_engines(self) -> None:
         """Routines stop firing; a running background task stops after the round
@@ -956,20 +957,29 @@ class JarvisLive:
             from core.tasks import desktop as _tasks_desktop
             eng = _tasks_desktop.engine()
             if eng is not None:
-                eng.shutdown(wait=2.0)
+                eng.shutdown(wait=1.0)
         except Exception as e:
             print(f"[Tasks] shutdown: {e}")
 
-    def finish(self, timeout: float = 15.0) -> None:
-        """Called on the Qt thread after the window has closed. The window is
-        already gone, so this wait is not something anybody sits through."""
+    def finish(self, timeout: float = 8.0) -> None:
+        """Called on the Qt thread after the window has hidden/closed.
+        Runs end-of-session summary with a hard 8 s ceiling, falling back to
+        saving raw turns locally if Gemini does not respond in time."""
+        self._stop_engines()
         loop = getattr(self, "_loop", None)
         if loop is not None and loop.is_running():
             try:
                 asyncio.run_coroutine_threadsafe(self._wrap_up(), loop).result(timeout)
             except Exception as e:
-                print(f"[JARVIS] wrap-up cut short: {e!r}")
-        self._stop_engines()
+                print(f"[JARVIS] wrap-up timed out ({e!r}) — saving raw session locally")
+                if len(self._session_log) >= 3:
+                    raw = list(self._session_log)
+                    self._session_log = []
+                    save_pending_session(raw, resolve_language_name())
+        elif len(self._session_log) >= 3:
+            raw = list(self._session_log)
+            self._session_log = []
+            save_pending_session(raw, resolve_language_name())
 
     # ── Routines (core/routines) ─────────────────────────────────────────────────
     # The engine runs on its own thread and asks through these: can something be
@@ -2392,8 +2402,10 @@ class JarvisLive:
 
     # ── Session memory ──────────────────────────────────────────────────────────
 
-    async def _save_session_summary(self) -> None:
-        """Summarise the current session in 1-2 sentences and save to long_term.json."""
+    async def _save_session_summary(self, timeout_s: float = 8.0) -> None:
+        """Summarise the current session in 1-2 sentences and save to long_term.json.
+        If Gemini does not respond within timeout_s, saves the raw turns locally
+        to summarize on the next startup."""
         log = self._session_log
         if len(log) < 3:          # need at least one exchange to be worth saving
             return
@@ -2404,7 +2416,8 @@ class JarvisLive:
         remembered = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
         lang = resolve_language_name(remembered)
 
-        convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
+        turns = log[-40:]         # cap at last 40 turns to stay within token budget
+        convo = "\n".join(turns)
         prompt = (
             f"Summarize this conversation in 1-2 sentences in {lang}. "
             "Focus on what the user accomplished or discussed. "
@@ -2412,13 +2425,49 @@ class JarvisLive:
         )
         try:
             from core import gemini
-            summary = await asyncio.to_thread(
-                gemini.text, prompt, gemini.SMART, None, 30_000,
+            summary = await asyncio.wait_for(
+                asyncio.to_thread(
+                    gemini.text, prompt, gemini.SMART, None, int(timeout_s * 1000),
+                ),
+                timeout=timeout_s,
             )
             if summary:
                 save_session_summary(summary, lang)
+            else:
+                save_pending_session(turns, lang)
         except Exception as e:
-            print(f"[Memory] ⚠️ Session summary failed: {e}")
+            print(f"[Memory] ⚠️ Session summary failed ({e}) — saving raw session for next startup")
+            save_pending_session(turns, lang)
+
+    async def _process_pending_session(self) -> None:
+        """Summarize any raw session deferred from a previous fast shutdown."""
+        pending = pop_pending_session()
+        if not pending:
+            return
+        turns = pending.get("turns") or []
+        if len(turns) < 3:
+            return
+        lang = pending.get("language") or resolve_language_name()
+        convo = "\n".join(turns[-40:])
+        prompt = (
+            f"Summarize this conversation in 1-2 sentences in {lang}. "
+            "Focus on what the user accomplished or discussed. "
+            "Output ONLY the summary text, nothing else:\n\n" + convo
+        )
+        try:
+            from core import gemini
+            summary = await asyncio.wait_for(
+                asyncio.to_thread(gemini.text, prompt, gemini.SMART, None, 15_000),
+                timeout=16.0,
+            )
+            if summary:
+                save_session_summary(summary, lang)
+                print("[Memory] Deferred session summary saved on startup.")
+            else:
+                save_pending_session(turns, lang)
+        except Exception as e:
+            print(f"[Memory] Deferred session summary deferred again: {e}")
+            save_pending_session(turns, lang)
 
     # ── System monitor ──────────────────────────────────────────────────────────
 
@@ -2723,6 +2772,7 @@ class JarvisLive:
     async def run(self):
         self._loop = asyncio.get_event_loop()
         self._reconnect_event = asyncio.Event()
+        self._keep_task(asyncio.create_task(self._process_pending_session()))
 
         # ── Wire the shared core services to the interface ───────────────────
         # The confirmation gate is useless without a way to ask, and a memory
@@ -3056,14 +3106,17 @@ class JarvisLive:
             await asyncio.sleep(delay)
 
 def _exit_process(code: int = 0) -> None:
-    """End the process on purpose, after the atexit handlers.
-
-    A normal interpreter exit waits on every worker thread still inside a tool —
-    a plugin loop, a long download — so the window could close while the process
-    stayed behind. The atexit handlers still run first: plugins hand things back
-    there (cloud_agent returns Telegram to the server)."""
+    """End the process on purpose, with a hard 1.5 s ceiling on atexit handlers
+    so no lingering thread or socket can ever keep a zombie Python process."""
     import atexit
     import os as _os
+
+    def _force_kill():
+        _os._exit(code)
+
+    watchdog = threading.Timer(1.5, _force_kill)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         atexit._run_exitfuncs()
     except Exception:
@@ -3073,6 +3126,7 @@ def _exit_process(code: int = 0) -> None:
         sys.stderr.flush()
     except Exception:
         pass
+    watchdog.cancel()
     _os._exit(code)
 
 
