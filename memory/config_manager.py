@@ -481,6 +481,20 @@ def save_brief_enabled(enabled: bool) -> None:
     _write_config(data)
 
 
+def get_close_to_tray() -> bool:
+    """Whether clicking the window X hides JARVIS to the system tray (default True)
+    instead of exiting immediately."""
+    return bool(load_api_keys().get("close_to_tray", True))
+
+
+@_locked
+def save_close_to_tray(enabled: bool) -> None:
+    ensure_config_dir()
+    data = _read_for_write()
+    data["close_to_tray"] = bool(enabled)
+    _write_config(data)
+
+
 # ── Audio devices ────────────────────────────────────────────────────────────
 # Stored as device NAMES, not sounddevice indices. Indices shift every time a
 # USB device is plugged in or removed, so a saved index silently starts pointing

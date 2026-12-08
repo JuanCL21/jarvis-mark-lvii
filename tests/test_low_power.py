@@ -59,6 +59,8 @@ def test_main_window_low_power_on_hide_and_minimize(qapp):
         assert win.hud.is_paused is True
         assert win._metric_tmr.interval() == 5000
     finally:
+        if getattr(win, "_tray", None) is not None:
+            win._tray.hide()
         win.hud._tmr.stop()
         win._metric_tmr.stop()
         win._clock_tmr.stop()

@@ -380,8 +380,31 @@ class MainWindow(QMainWindow):
         self._ctrl_drawer = self._build_controls_drawer()
         self._warm_wake_state()
         self._update_autostart_btn(self._check_autostart())
-        from memory.config_manager import get_brief_enabled as _gbe
+        from memory.config_manager import (
+            get_brief_enabled as _gbe,
+            get_close_to_tray as _gctt,
+        )
         self._update_brief_btn(_gbe())
+        self._update_close_to_tray_btn(_gctt())
+
+        self._real_quit = False
+        self._tray = None
+        try:
+            from gui.tray import JarvisTray
+            self._tray = JarvisTray(
+                on_toggle_visibility=self._tray_toggle_visibility,
+                on_toggle_mute=self._toggle_mute,
+                on_open_dashboard=self._open_dashboard_in_browser,
+                on_quit=self.request_real_quit,
+                assistant_name=self._assistant_name,
+                parent=self,
+            )
+            ico_path = Path(__file__).resolve().parent.parent / "config" / "jarvis.ico"
+            if ico_path.exists():
+                from PyQt6.QtGui import QIcon
+                self.setWindowIcon(QIcon(str(ico_path)))
+        except Exception as _e:
+            print(f"[Tray] Unavailable: {_e}")
 
         self._log._ai_name_lc = self._assistant_name.lower()
 
@@ -1653,6 +1676,7 @@ class MainWindow(QMainWindow):
         _btn("◉  REMOTE CONTROL", self._open_remote, self._BTN_PRI)
         _btn("⊞  CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
         self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
+        self._close_tray_btn = _btn("◉  CLOSE ACTION: TRAY", self._toggle_close_to_tray)
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
@@ -2348,86 +2372,24 @@ class MainWindow(QMainWindow):
         self._remote_overlay = ov
         self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
 
-    # ── Auto-start ──────────────────────────────────────────────────────────────
+    # ── Auto-start & Close-to-tray ──────────────────────────────────────────────
 
     def _check_autostart(self) -> bool:
-        """Returns True if auto-start is currently registered on this OS."""
-        try:
-            if _OS == "Windows":
-                import winreg
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                    r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ)
-                try:
-                    winreg.QueryValueEx(key, "JARVIS_AI")
-                    return True
-                except FileNotFoundError:
-                    return False
-                finally:
-                    winreg.CloseKey(key)
-            elif _OS == "Darwin":
-                return (Path.home() / "Library" / "LaunchAgents"
-                        / "com.jarvis.assistant.plist").exists()
-            else:
-                return (Path.home() / ".config" / "autostart" / "jarvis.desktop").exists()
-        except Exception:
-            return False
+        """Returns True if user-level auto-start is currently enabled."""
+        from core import autostart
+        return autostart.is_enabled()
 
     def _toggle_autostart(self):
+        from core import autostart
         currently_on = self._check_autostart()
         try:
-            script = str(Path(__file__).resolve().parent.parent / "main.py")
-            if _OS == "Windows":
-                import winreg
-                reg = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                    r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_ALL_ACCESS)
-                if currently_on:
-                    winreg.DeleteValue(reg, "JARVIS_AI")
-                else:
-                    pythonw = Path(sys.executable).parent / "pythonw.exe"
-                    exe = str(pythonw if pythonw.exists() else sys.executable)
-                    winreg.SetValueEx(reg, "JARVIS_AI", 0, winreg.REG_SZ,
-                                      f'"{exe}" "{script}"')
-                winreg.CloseKey(reg)
-            elif _OS == "Darwin":
-                plist_dir = Path.home() / "Library" / "LaunchAgents"
-                plist_dir.mkdir(parents=True, exist_ok=True)
-                plist = plist_dir / "com.jarvis.assistant.plist"
-                if currently_on:
-                    plist.unlink(missing_ok=True)
-                else:
-                    plist.write_text(
-                        '<?xml version="1.0" encoding="UTF-8"?>\n'
-                        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                        '<plist version="1.0"><dict>\n'
-                        '  <key>Label</key><string>com.jarvis.assistant</string>\n'
-                        '  <key>ProgramArguments</key><array>\n'
-                        f'    <string>{sys.executable}</string>\n'
-                        f'    <string>{script}</string>\n'
-                        '  </array>\n'
-                        '  <key>RunAtLoad</key><true/>\n'
-                        '</dict></plist>\n',
-                        encoding="utf-8",
-                    )
-            else:
-                desk_dir = Path.home() / ".config" / "autostart"
-                desk_dir.mkdir(parents=True, exist_ok=True)
-                desk = desk_dir / "jarvis.desktop"
-                if currently_on:
-                    desk.unlink(missing_ok=True)
-                else:
-                    desk.write_text(
-                        "[Desktop Entry]\n"
-                        f"Name={self._assistant_name}\n"
-                        f"Exec={sys.executable} {script}\n"
-                        "Type=Application\nTerminal=false\n"
-                        "X-GNOME-Autostart-enabled=true\n",
-                        encoding="utf-8",
-                    )
-            enabled = not currently_on
+            enabled = autostart.set_enabled(
+                not currently_on,
+                assistant_name=self._assistant_name,
+            )
             self._update_autostart_btn(enabled)
             self._log.append_log(
-                f"SYS: Auto-start {'enabled' if enabled else 'disabled'}.")
+                f"SYS: Auto-start {'enabled (Startup folder)' if enabled else 'disabled'}.")
         except Exception as e:
             self._log.append_log(f"ERR: Auto-start failed — {e}")
 
@@ -2436,6 +2398,50 @@ class MainWindow(QMainWindow):
             return
         self._autostart_btn.setText("◉  AUTO-START: ON" if enabled else "◉  AUTO-START: OFF")
         self._autostart_btn.setStyleSheet(btn_css("on" if enabled else "off"))
+
+    def _toggle_close_to_tray(self):
+        from memory.config_manager import get_close_to_tray, save_close_to_tray
+        new_val = not get_close_to_tray()
+        save_close_to_tray(new_val)
+        self._update_close_to_tray_btn(new_val)
+        self._log.append_log(
+            "SYS: Close button (X) now "
+            + ("minimises to system tray." if new_val else "exits JARVIS.")
+        )
+
+    def _update_close_to_tray_btn(self, close_to_tray: bool):
+        if not hasattr(self, "_close_tray_btn"):
+            return
+        self._close_tray_btn.setText(
+            "◉  CLOSE ACTION: TRAY" if close_to_tray else "◉  CLOSE ACTION: EXIT"
+        )
+        self._close_tray_btn.setStyleSheet(btn_css("on" if close_to_tray else "off"))
+
+    def _tray_toggle_visibility(self) -> None:
+        if self.isVisible() and not self.isMinimized():
+            self.hide()
+        else:
+            self.bring_to_front()
+
+    def _open_dashboard_in_browser(self) -> None:
+        from gui.tray import open_dashboard_url
+        url = "http://127.0.0.1:8000"
+        try:
+            from dashboard.server import DashboardServer, PORT, SECURE_PORT
+            if DashboardServer._lan_enabled() and DashboardServer._ssl_enabled():
+                url = f"https://127.0.0.1:{SECURE_PORT}"
+            elif DashboardServer._ssl_enabled():
+                url = f"https://127.0.0.1:{SECURE_PORT}"
+            else:
+                url = f"http://127.0.0.1:{PORT}"
+        except Exception:
+            pass
+        open_dashboard_url(url)
+
+    def request_real_quit(self) -> None:
+        """Perform a real fast clean shutdown (bypasses close-to-tray)."""
+        self._real_quit = True
+        self.close()
 
     def _toggle_brief(self):
         from memory.config_manager import get_brief_enabled, save_brief_enabled
@@ -2891,6 +2897,8 @@ class MainWindow(QMainWindow):
         self._muted = muted
         self.hud.muted = muted
         self._style_mute_btn()
+        if getattr(self, "_tray", None) is not None:
+            self._tray.set_muted(muted)
         if muted:
             self._apply_state("MUTED")
             self._log.append_log("SYS: Microphone muted." + (f" {note}" if note else ""))
@@ -3005,11 +3013,15 @@ class MainWindow(QMainWindow):
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self.set_low_power(True)
+        if getattr(self, "_tray", None) is not None:
+            self._tray.set_window_visible(False)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         minimized = bool(self.windowState() & Qt.WindowState.WindowMinimized)
         self.set_low_power(minimized)
+        if getattr(self, "_tray", None) is not None:
+            self._tray.set_window_visible(True)
 
     def bring_to_front(self) -> None:
         """Restore the window (from minimized or system tray) and bring it to front."""
@@ -3036,10 +3048,28 @@ class MainWindow(QMainWindow):
             print(f"[UI] bring_to_front failed: {e}")
 
     def closeEvent(self, event) -> None:
-        """Hide window immediately on close so shutdown summary runs silently
-        in the background without keeping a frozen window on screen."""
+        """When close_to_tray is enabled (default) and the user clicks X, hide to
+        the system tray in low-power mode. When 'Salir' is chosen (or close_to_tray
+        is disabled), hide immediately and run the fast clean shutdown."""
+        tray = getattr(self, "_tray", None)
+        close_to_tray = False
+        if not getattr(self, "_real_quit", False) and tray is not None and tray.available:
+            try:
+                from memory.config_manager import get_close_to_tray
+                close_to_tray = get_close_to_tray()
+            except Exception:
+                close_to_tray = True
+
+        if close_to_tray:
+            event.ignore()
+            self.hide()
+            tray.notify_minimized_once()
+            return
+
         try:
             self.hide()
+            if tray is not None:
+                tray.hide()
             if hasattr(self, "hud") and self.hud is not None:
                 self.hud.close()
             app = QApplication.instance()
