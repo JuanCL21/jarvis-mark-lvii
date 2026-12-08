@@ -740,7 +740,82 @@ def dark_mode():
         except Exception as e:
             print(f"[Settings] dark_mode Linux failed: {e}")
 
-def toggle_wifi():
+def _is_windows_admin() -> bool:
+    if _OS != "Windows":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _windows_wifi_adapter() -> tuple[str, str] | None:
+    """Return (adapter_name, status) for the first Windows Wi-Fi adapter, or None."""
+    r = subprocess.run(
+        [
+            "powershell", "-NoProfile", "-NonInteractive", "-Command",
+            "$a = Get-NetAdapter | Where-Object { "
+            "$_.PhysicalMediaType -eq 'Native 802.11' -or "
+            "$_.InterfaceDescription -match 'Wi-?Fi|Wireless|802\\.11' "
+            "} | Select-Object -First 1; "
+            "if ($a) { Write-Output ($a.Name + '|' + $a.Status) }",
+        ],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=10, **_WIN_HIDE,
+    )
+    line = (r.stdout or "").strip().splitlines()
+    if not line or "|" not in line[0]:
+        return None
+    name, status = line[0].split("|", 1)
+    return name.strip(), status.strip()
+
+
+def _run_elevated_powershell(ps_script: str, timeout: int = 30) -> tuple[bool, str]:
+    """Run a single PowerShell command elevated via Windows UAC (Start-Process -Verb RunAs).
+    Uses -EncodedCommand so adapter names with spaces/quotes never break quoting.
+    Returns (ok, detail)."""
+    import base64
+    encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+    launcher = (
+        "$ErrorActionPreference = 'Stop'; "
+        "try { "
+        f"$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden "
+        f"-ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand','{encoded}'); "
+        "exit $p.ExitCode "
+        "} catch { "
+        "Write-Error $_.Exception.Message; "
+        "exit 1223 "
+        "}"
+    )
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", launcher],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, **_WIN_HIDE,
+    )
+    if r.returncode == 0:
+        return True, ""
+    err = (r.stderr or r.stdout or "").strip()
+    if r.returncode == 1223 or any(
+        tok in err.lower() for tok in ("cancel", "1223", "operation was canceled")
+    ):
+        return False, "uac_cancelled"
+    return False, err[:160] or f"exit code {r.returncode}"
+
+
+def toggle_wifi(notify=None) -> str:
+    """Toggle system Wi-Fi.
+
+    `notify`, when provided, is callable `(log_text: str, voice_prompt: str) -> None`
+    so Windows UAC elevation prompts and outcomes are announced by voice and text.
+    """
+    def _tell(log_msg: str, voice_prompt: str = "") -> None:
+        print(f"[Settings] toggle_wifi: {log_msg}")
+        if notify:
+            try:
+                notify(log_msg, voice_prompt or log_msg)
+            except Exception:
+                pass
+
     if _OS == "Darwin":
         iface = _get_macos_wifi_interface()
         result = subprocess.run(
@@ -750,28 +825,66 @@ def toggle_wifi():
         state = "off" if "On" in result.stdout else "on"
         subprocess.run(["networksetup", "-setairportpower", iface, state],
             capture_output=True)
+        return f"Wi-Fi turned {state}."
     elif _OS == "Windows":
         try:
-            r = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                 "$adapter = Get-NetAdapter | Where-Object {$_.PhysicalMediaType -eq 'Native 802.11'} | Select-Object -First 1;"
-                 "if (-not $adapter) { Write-Error 'No Wi-Fi adapter found'; exit 1 };"
-                 "if ($adapter.Status -eq 'Up') { Disable-NetAdapter -Name $adapter.Name -Confirm:$false }"
-                 "else { Enable-NetAdapter -Name $adapter.Name -Confirm:$false }"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=10, **_WIN_HIDE
+            info = _windows_wifi_adapter()
+            if not info:
+                msg = "No Wi-Fi adapter found on this PC."
+                _tell(msg, "Tell the user briefly in their language that no Wi-Fi adapter was found on this computer.")
+                return msg
+            name, status = info
+            turning_off = status.lower() == "up"
+            action_cmd = "Disable-NetAdapter" if turning_off else "Enable-NetAdapter"
+            verb_en = "off" if turning_off else "on"
+            escaped_name = name.replace("'", "''")
+            ps_cmd = f"{action_cmd} -Name '{escaped_name}' -Confirm:$false"
+
+            if _is_windows_admin():
+                r = subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    timeout=15, **_WIN_HIDE,
+                )
+                if r.returncode == 0:
+                    msg = f"Wi-Fi ({name}) turned {verb_en}."
+                    _tell(msg, f"Tell the user briefly in their language that Wi-Fi has been turned {verb_en}.")
+                    return msg
+                err = (r.stderr or "").strip()[:160]
+                msg = f"Could not toggle Wi-Fi ({name}): {err}"
+                _tell(msg, f"Tell the user briefly in their language that toggling Wi-Fi failed: {err}")
+                return msg
+
+            # Not running as admin: request UAC elevation ONLY for this command
+            _tell(
+                f"Requesting Windows administrator permission (UAC) to turn Wi-Fi {verb_en} ({name})...",
+                f"Tell the user in one short sentence in their language that Windows needs administrator approval (UAC) on screen to turn Wi-Fi {verb_en}.",
             )
-            if r.returncode != 0 and r.stderr.strip():
-                print(f"[Settings] toggle_wifi Windows notice (may require Administrator): {r.stderr.strip()[:160]}")
+            ok, detail = _run_elevated_powershell(ps_cmd)
+            if ok:
+                msg = f"Wi-Fi ({name}) turned {verb_en}."
+                _tell(msg, f"Tell the user briefly in their language that Wi-Fi has been turned {verb_en}.")
+                return msg
+            if detail == "uac_cancelled":
+                msg = "Administrator permission (UAC) was cancelled; Wi-Fi was not changed."
+                _tell(msg, "Tell the user briefly in their language that the administrator permission prompt was cancelled, so Wi-Fi was not changed.")
+                return msg
+            msg = f"Could not toggle Wi-Fi ({name}): {detail}"
+            _tell(msg, f"Tell the user briefly in their language that toggling Wi-Fi failed: {detail}")
+            return msg
         except Exception as e:
-            print(f"[Settings] toggle_wifi Windows failed: {e}")
+            msg = f"toggle_wifi Windows failed: {e}"
+            _tell(msg, f"Tell the user briefly in their language that toggling Wi-Fi failed: {e}")
+            return msg
     else:
         try:
             result = subprocess.run(["nmcli", "radio", "wifi"], capture_output=True, text=True, encoding="utf-8", errors="replace")
             state  = "off" if "enabled" in result.stdout else "on"
             subprocess.run(["nmcli", "radio", "wifi", state], capture_output=True)
+            return f"Wi-Fi turned {state}."
         except Exception as e:
             print(f"[Settings] toggle_wifi Linux failed: {e}")
+            return f"toggle_wifi Linux failed: {e}"
 
 def restart_computer():
     if _OS == "Windows":
@@ -1053,9 +1166,28 @@ def computer_settings(
                 "there is already a confirmation waiting on screen - the user "
                 "has to answer that one first",
                 wanted=action)
+        def _make_notify():
+            def _notify(log_msg: str, voice_prompt: str) -> None:
+                if player and hasattr(player, "write_log"):
+                    try:
+                        player.write_log(f"SYS: {log_msg}")
+                    except Exception:
+                        pass
+                if callable(speak) and voice_prompt:
+                    try:
+                        speak(voice_prompt)
+                    except Exception:
+                        pass
+            return _notify
+
+        if action == "toggle_wifi":
+            _run_cb = lambda _n=_make_notify(): toggle_wifi(notify=_n) or "toggle_wifi done."
+        else:
+            _run_cb = lambda f=func, a=action: (f(), f"{a} done.")[1]
+
         return confirm.request(
             key=action, title=title, detail=detail,
-            run=lambda f=func, a=action: (f(), f"{a} done.")[1],
+            run=_run_cb,
         )
 
     if action in ("volume_set", "set_volume"):
