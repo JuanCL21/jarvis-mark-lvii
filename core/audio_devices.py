@@ -239,21 +239,114 @@ def _usable(idx: int, kind: str) -> bool:
                 pass
 
 # Aliases for "the default device" and internal routing endpoints. Matched
-# case-insensitively as substrings against the device name.
+# case-insensitively as substrings against the device name across Windows
+# locales and Linux/ALSA backends.
 _PSEUDO_DEVICES = (
-    "sound mapper",        # Windows MME
-    "primary sound",       # Windows DirectSound ("Primary Sound Capture Driver")
-    "sysdefault",          # ALSA
-    "default",             # ALSA / PulseAudio alias
-    "dmix", "dsnoop",      # ALSA software mixing plugins
-    "surround",            # ALSA channel-layout permutations of one card
+    # Windows MME (English + localized)
+    "sound mapper",
+    "microsoft sound mapper",
+    "asignador de sonido",         # es
+    "mapeador de sonido",          # es-alt
+    "mappage de sons",             # fr
+    "soundmapper",                 # de
+    "mapeador de som",             # pt
+    "mapping audio",               # it
+    "mapowanie dźwięku",           # pl
+    "переназначение звуковых",     # ru
+    "サウンド マッパー",            # ja
+    "声音映射器",                   # zh
+    "사운드 매퍼",                  # ko
+    # Windows DirectSound (English + localized)
+    "primary sound",
+    "primary sound capture",
+    "primary sound driver",
+    "controlador primario",        # es ("Controlador primario de captura de sonido" / "de sonido")
+    "pilote de capture audio principal",  # fr
+    "périphérique audio principal",       # fr
+    "pilote audio principal",             # fr
+    "primärer sound",              # de
+    "driver de captura de som",    # pt
+    "driver de som primário",      # pt
+    "driver primario",             # it
+    "driver audio principale",     # it
+    "podstawowy sterownik",        # pl
+    "первичный звуковой",          # ru
+    "プライマリ サウンド",          # ja
+    "主声音",                      # zh
+    "주 사운드",                    # ko
+    # ALSA / PulseAudio
+    "sysdefault",
+    "default",
+    "dmix", "dsnoop",
+    "surround",
     "samplerate", "speexrate", "upmix", "vdownmix", "null",
 )
 
 
 def _is_pseudo(name: str) -> bool:
-    low = name.lower()
+    low = (name or "").lower()
     return any(tok in low for tok in _PSEUDO_DEVICES)
+
+
+def _is_windows_pseudo(idx: int, dev: dict, hostapis: list[dict], kind: str) -> bool:
+    """Language-independent detection of PortAudio's Windows routing aliases.
+
+    - MME always prepends WAVE_MAPPER ('... - Input' / '... - Output') as the
+      first device in each direction while pointing default_*_device at the real
+      hardware endpoint.
+    - DirectSound always exposes its 'Primary Sound [Capture] Driver' alias as
+      default_*_device when at least one real endpoint exists on DirectSound.
+    """
+    api_idx = dev.get("hostapi", -1)
+    if api_idx < 0 or api_idx >= len(hostapis):
+        return False
+    api = hostapis[api_idx]
+    api_name = (api.get("name") or "").lower()
+    name = (dev.get("name") or "").strip()
+    chan_key = "max_input_channels" if kind == "input" else "max_output_channels"
+    def_key = "default_input_device" if kind == "input" else "default_output_device"
+    def_idx = api.get(def_key, -1)
+
+    if "mme" in api_name:
+        suffix = " - Input" if kind == "input" else " - Output"
+        if name.endswith(suffix) and def_idx != idx:
+            return True
+    elif "directsound" in api_name:
+        # DirectSound's default_*_device is the localized Primary Sound Driver
+        # alias whenever there is at least one real device in that direction.
+        if idx == def_idx:
+            api_devs = api.get("devices") or []
+            if len(api_devs) > 1:
+                return True
+    return False
+
+
+def _real_default_name(kind: str, devices: list[dict], hostapis: list[dict]) -> str | None:
+    """Best-effort display name of the OS's real default device (never a pseudo)."""
+    def_key = "default_input_device" if kind == "input" else "default_output_device"
+    # Prefer WASAPI (untruncated full name, always real hardware), then MME.
+    for target_api in ("wasapi", "mme", "core audio", "pulse", "pipewire"):
+        for api in hostapis:
+            if target_api not in (api.get("name") or "").lower():
+                continue
+            d_idx = api.get(def_key, -1)
+            if 0 <= d_idx < len(devices):
+                dev = devices[d_idx]
+                name = (dev.get("name") or "").strip()
+                if name and not _is_pseudo(name) and not _is_windows_pseudo(d_idx, dev, hostapis, kind):
+                    return _display_name(name, devices)
+    return None
+
+
+def default_device_name(kind: str) -> str | None:
+    """Return the human-readable name of the OS's real default input/output device."""
+    try:
+        import sounddevice as sd
+        devices = list(sd.query_devices())
+        hostapis = list(sd.query_hostapis())
+        return _real_default_name(kind, devices, hostapis)
+    except Exception:
+        return None
 
 
 def _query() -> dict[str, list[str]]:
@@ -267,10 +360,12 @@ def _query() -> dict[str, list[str]]:
 
         devices = list(sd.query_devices())
         try:
-            apis = [a.get("name", "") for a in sd.query_hostapis()]
+            hostapis = list(sd.query_hostapis())
+            apis = [a.get("name", "") for a in hostapis]
         except Exception:
-            apis = []
+            hostapis, apis = [], []
 
+        is_win = platform.system() == "Windows"
         preferred = _PREFERRED_APIS.get(platform.system(), ())
 
         def _collect(api_filter, kind) -> list[tuple[int, str]]:
@@ -282,6 +377,8 @@ def _query() -> dict[str, list[str]]:
                 name = (dev.get("name") or "").strip()
                 if not name or _is_pseudo(name) or name in seen:
                     continue
+                if is_win and _is_windows_pseudo(idx, dev, hostapis, kind):
+                    continue
                 if dev.get(chan, 0) <= 0:
                     continue
                 if api_filter is not None:
@@ -292,6 +389,21 @@ def _query() -> dict[str, list[str]]:
                     continue
                 seen.add(name)
                 found.append((idx, name))
+            # Put the OS's real default device first so transport probes test it
+            # and the picker surfaces it at the top of real hardware devices.
+            real_def = _real_default_name(kind, devices, hostapis)
+            if real_def and len(found) > 1:
+                found.sort(
+                    key=lambda item: (
+                        0
+                        if (
+                            _display_name(item[1], devices) == real_def
+                            or real_def.startswith(item[1][:24])
+                            or item[1].startswith(real_def[:24])
+                        )
+                        else 1
+                    )
+                )
             return found
 
         # Each direction picks its own host API. They are genuinely different
@@ -359,7 +471,7 @@ def resolve(name: str, kind: str):
     same device — which happens to work, but means the setting quietly refers to
     a different endpoint than the one on screen."""
     wanted = (name or "").strip()
-    if not wanted or wanted == DEFAULT_LABEL:
+    if not wanted or wanted == DEFAULT_LABEL or _is_pseudo(wanted):
         return None
 
     try:
@@ -368,10 +480,12 @@ def resolve(name: str, kind: str):
 
         devices = list(sd.query_devices())
         try:
-            apis = [a.get("name", "") for a in sd.query_hostapis()]
+            hostapis = list(sd.query_hostapis())
+            apis = [a.get("name", "") for a in hostapis]
         except Exception:
-            apis = []
+            hostapis, apis = [], []
 
+        is_win   = platform.system() == "Windows"
         want_in  = (kind == "input")
         chan_key = "max_input_channels" if want_in else "max_output_channels"
 
@@ -379,11 +493,16 @@ def resolve(name: str, kind: str):
             for idx, dev in enumerate(devices):
                 if dev.get(chan_key, 0) <= 0:
                     continue
+                dev_name = (dev.get("name") or "").strip()
+                if not dev_name or _is_pseudo(dev_name):
+                    continue
+                if is_win and _is_windows_pseudo(idx, dev, hostapis, kind):
+                    continue
                 if api_filter is not None:
                     api = apis[dev["hostapi"]].lower() if dev.get("hostapi", -1) < len(apis) else ""
                     if api_filter not in api:
                         continue
-                yield idx, (dev.get("name") or "").strip()
+                yield idx, dev_name
 
         # The API the picker settled on for this direction comes first — the
         # endpoint that was listed must be the endpoint that gets opened, or the
