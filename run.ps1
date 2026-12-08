@@ -21,10 +21,11 @@ if (-not (Test-Path -LiteralPath $VenvPython)) {
     exit 1
 }
 
-# Forzar UTF-8 en consola y Python para evitar errores cp1252 con emojis/acentos
+# Forzar UTF-8 y salida sin buffer en consola y Python
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
+$env:PYTHONUNBUFFERED = "1"
 
 # Cargar variables desde .env si existe (sin sobrescribir variables ya definidas)
 $EnvFile = Join-Path $ProjectRoot ".env"
