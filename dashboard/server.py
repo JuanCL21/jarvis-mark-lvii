@@ -73,6 +73,10 @@ def _make_uploads_dir() -> Path:
 UPLOADS_DIR = _make_uploads_dir()
 
 def _get_gemini_key() -> str | None:
+    import os
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
     try:
         import json as _json
         with open(BASE_DIR / "config" / "api_keys.json", "r", encoding="utf-8") as f:
@@ -175,24 +179,34 @@ def blocking_firewall_rules() -> list:
 
     found: list = []
     try:
+        import json as _json
+        ps_cmd = (
+            "$rules = Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue; "
+            "$out = @(); "
+            "foreach ($r in $rules) { "
+            "  $af = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $r -ErrorAction SilentlyContinue; "
+            "  if ($af -and $af.Program -and $af.Program -ne 'Any') { "
+            "    $out += [PSCustomObject]@{ Name = $r.DisplayName; Program = $af.Program } "
+            "  } "
+            "}; "
+            "$out | ConvertTo-Json -Compress"
+        )
         r = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule",
-             "name=all", "dir=in", "verbose"],
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        name = program = None
-        for line in r.stdout.splitlines():
-            if line.startswith("Rule Name:"):
-                name = line.split(":", 1)[1].strip()
-                program = None
-            elif line.startswith("Program:"):
-                program = line.split(":", 1)[1].strip().lower()
-            elif line.startswith("Action:"):
-                if (name and program and program in wanted
-                        and line.split(":", 1)[1].strip().lower() == "block"
-                        and (name, program) not in found):
-                    found.append((name, program))
+        raw = (r.stdout or "").strip()
+        if r.returncode == 0 and raw:
+            parsed = _json.loads(raw)
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            for item in parsed:
+                name = str(item.get("Name") or "").strip()
+                prog = os.path.expandvars(str(item.get("Program") or "").strip()).lower()
+                if name and prog in wanted and (name, prog) not in found:
+                    found.append((name, prog))
     except Exception as exc:
         print(f"[Dashboard] could not read the firewall rules: {exc}")
     _BLOCK_CACHE = found
@@ -284,11 +298,24 @@ def _ensure_network_access(*ports: int) -> None:
 
         def _netsh_rule_exists(name: str) -> bool:
             try:
+                safe = name.replace("'", "''")
+                r = subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                     f"@(Get-NetFirewallRule -DisplayName '{safe}' -ErrorAction SilentlyContinue).Count"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if r.returncode == 0 and r.stdout.strip().isdigit():
+                    return int(r.stdout.strip()) > 0
+            except Exception:
+                pass
+            try:
                 r = subprocess.run(
                     ["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5,
+                    capture_output=True, timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                return r.returncode == 0 and "No rules match" not in r.stdout
+                return r.returncode == 0
             except Exception:
                 return False
 
@@ -390,7 +417,8 @@ def _ensure_network_access(*ports: int) -> None:
         # ── Try running directly (succeeds when already admin) ────────────────
         try:
             r = subprocess.run(
-                [bat_path], capture_output=True, timeout=8, shell=True
+                ["cmd", "/c", bat_path], capture_output=True, timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if r.returncode == 0:
                 print(f"[Dashboard] Firewall configured for {', '.join(str(pt) for pt in ports)}.")
