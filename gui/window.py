@@ -1683,6 +1683,7 @@ class MainWindow(QMainWindow):
         self._close_tray_btn = _btn("◉  CLOSE ACTION: TRAY", self._toggle_close_to_tray)
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
         _btn("🧬  SOUL && USER", self._open_identity_editor)
+        _btn("👤  AGREGAR PERSONA", self._open_add_person)
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
@@ -2416,6 +2417,22 @@ class MainWindow(QMainWindow):
         ow, oh = IdentityEditorOverlay._OW, IdentityEditorOverlay._OH
         ov = IdentityEditorOverlay(parent=cw)
         ov.setGeometry((cw.width() - ow) // 2, (cw.height() - oh) // 2, ow, oh)
+        ov.closed.connect(ov.deleteLater)
+        ov.show()
+
+    def _open_add_person(self):
+        self._close_drawer()
+        from core.profiles import load_profile
+        from gui.overlays import AddPersonOverlay
+
+        if str(load_profile().get("ui_mode") or "tecnico").lower() != "tecnico":
+            self._log.append_log("SYS: 'Agregar persona' está disponible solo en perfil técnico.")
+            return
+        cw = self.centralWidget()
+        ow, oh = AddPersonOverlay._OW, AddPersonOverlay._OH
+        ov = AddPersonOverlay(parent=cw)
+        ov.setGeometry((cw.width() - ow) // 2, (cw.height() - oh) // 2, ow, oh)
+        ov.created.connect(lambda pid: self._log.append_log(f"SYS: Nuevo perfil creado: '{pid}'."))
         ov.closed.connect(ov.deleteLater)
         ov.show()
 

@@ -249,6 +249,50 @@ def create_profile(
     return saved
 
 
+def create_person_profile(
+    *,
+    display_name: str,
+    how_to_address: str = "",
+    language: str = "es",
+    ui_mode: str = "hogar",
+    pin: str = "",
+) -> dict[str, Any]:
+    """Create a new person profile from the 'Agregar persona' form (B1.10).
+
+    Writes a minimal USER.md containing ONLY what was explicitly entered (never inventing facts).
+    """
+    name = str(display_name or "").strip()
+    if not name:
+        raise ValueError("El nombre para mostrar es obligatorio.")
+    pid = paths.sanitize_profile_id(name)
+    if paths.profile_config_path(pid).is_file():
+        raise ValueError(f"Ya existe un perfil con el identificador '{pid}'.")
+
+    mode = "tecnico" if str(ui_mode or "").strip().lower() == "tecnico" else "hogar"
+    lang = "en" if str(language or "es").strip().lower().startswith("en") else "es"
+    saved = create_profile(
+        pid,
+        name,
+        ui_mode=mode,
+        user_name=name,
+        pin=pin,
+        assistant_language=lang,
+    )
+
+    # Write minimal USER.md strictly with what the user entered (no invented facts)
+    how = str(how_to_address or "").strip()
+    lines = [
+        f"# {name}",
+        "",
+        "## Nombre",
+        f"- {name}",
+    ]
+    if how:
+        lines.extend(["", "## Cómo quiere que le hablen", f"- {how}"])
+    save_identity_file("user", "\n".join(lines), pid=pid)
+    return saved
+
+
 def needs_profile_selector() -> bool:
     """Return True when more than 1 profile exists under this Windows user."""
     return len(list_profiles()) > 1

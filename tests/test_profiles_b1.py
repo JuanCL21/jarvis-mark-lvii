@@ -342,6 +342,34 @@ def test_b1_9_move_legacy_originals_to_profile_archive_with_sha256(tmp_path, mon
     assert "legacy" in (fake_repo / "memory" / "MIGRATED.txt").read_text(encoding="utf-8")
 
 
+def test_b1_10_create_person_profile_defaults_hogar_es_minimal_user_md_and_pin(tmp_path, monkeypatch):
+    """B1.10: create_person_profile defaults to es + hogar template, optional PIN, and minimal non-invented USER.md."""
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "appdata"))
+    prof = profiles.create_person_profile(
+        display_name="María",
+        how_to_address="Trato cercano y sin tecnicismos",
+        pin="1357",
+    )
+    pid = prof["id"]
+    assert prof["display_name"] == "María"
+    assert prof["assistant_language"] == "es"
+    assert prof["ui_mode"] == "hogar"
+    assert prof["tools_enabled"] == list(profiles.HOGAR_TOOLS_ENABLED)
+    assert profiles.verify_pin("1357", prof["pin_hash"]) is True
+    assert profiles.verify_pin("0000", prof["pin_hash"]) is False
+
+    user_md = paths.user_md_path(pid).read_text(encoding="utf-8")
+    assert "María" in user_md
+    assert "Trato cercano y sin tecnicismos" in user_md
+    assert "Proyectos" not in user_md  # no invented sections/facts
+
+    # Duplicate person name rejected cleanly
+    import pytest
+    with pytest.raises(ValueError):
+        profiles.create_person_profile(display_name="María")
+
+
+
 
 
 

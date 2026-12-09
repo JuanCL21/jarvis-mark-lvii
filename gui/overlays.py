@@ -2248,6 +2248,132 @@ class IdentityEditorOverlay(QWidget):
         self.closed.emit()
 
 
+class AddPersonOverlay(QWidget):
+    """SETUP overlay (tecnico only) to add a new family/person profile (B1.10)."""
+
+    closed = pyqtSignal()
+    created = pyqtSignal(str)
+    _OW, _OH = 440, 420
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            AddPersonOverlay {{
+                background: {C.PANEL};
+                border: {UI_BORDER_W}px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+            }}
+        """)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 16, 22, 16)
+        lay.setSpacing(8)
+
+        hdr = QLabel("👤  AGREGAR PERSONA")
+        hdr.setFont(hud_font(12, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        field_css = f"""
+            QLineEdit, QComboBox {{
+                background: {C.PANEL2};
+                color: {C.PRI};
+                border: 1px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+                padding: 5px 8px;
+            }}
+        """
+
+        def _lbl(text: str) -> QLabel:
+            w = QLabel(text)
+            w.setFont(hud_font(8, QFont.Weight.Bold))
+            w.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            return w
+
+        lay.addWidget(_lbl("Nombre para mostrar:"))
+        self._name_in = QLineEdit()
+        self._name_in.setPlaceholderText("Ej. María")
+        self._name_in.setStyleSheet(field_css)
+        lay.addWidget(self._name_in)
+
+        lay.addWidget(_lbl("Cómo quiere que le hablen:"))
+        self._how_in = QLineEdit()
+        self._how_in.setPlaceholderText("Ej. Cercano, claro y sin tecnicismos")
+        self._how_in.setStyleSheet(field_css)
+        lay.addWidget(self._how_in)
+
+        row_opts = QHBoxLayout()
+        col_lang = QVBoxLayout()
+        col_lang.addWidget(_lbl("Idioma:"))
+        self._lang_cb = QComboBox()
+        self._lang_cb.addItem("Español (es)", "es")
+        self._lang_cb.addItem("English (en)", "en")
+        self._lang_cb.setStyleSheet(field_css)
+        col_lang.addWidget(self._lang_cb)
+        row_opts.addLayout(col_lang, 1)
+
+        col_mode = QVBoxLayout()
+        col_mode.addWidget(_lbl("Modo:"))
+        self._mode_cb = QComboBox()
+        self._mode_cb.addItem("Hogar (recomendado)", "hogar")
+        self._mode_cb.addItem("Técnico (todas las herramientas)", "tecnico")
+        self._mode_cb.setStyleSheet(field_css)
+        col_mode.addWidget(self._mode_cb)
+        row_opts.addLayout(col_mode, 1)
+        lay.addLayout(row_opts)
+
+        lay.addWidget(_lbl("PIN opcional:"))
+        self._pin_in = QLineEdit()
+        self._pin_in.setEchoMode(QLineEdit.EchoMode.Password)
+        self._pin_in.setPlaceholderText("Vacío = sin PIN")
+        self._pin_in.setStyleSheet(field_css)
+        lay.addWidget(self._pin_in)
+
+        self._status = QLabel("")
+        self._status.setFont(hud_font(8))
+        self._status.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+        lay.addWidget(self._status)
+
+        btn_row = QHBoxLayout()
+        save_btn = QPushButton("Crear perfil")
+        save_btn.setFixedHeight(32)
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setStyleSheet(btn_css("primary"))
+        save_btn.clicked.connect(self._create)
+        btn_row.addWidget(save_btn, 1)
+
+        close_btn = QPushButton("Cerrar")
+        close_btn.setFixedHeight(32)
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(btn_css("dim"))
+        close_btn.clicked.connect(self._do_close)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+
+    def _create(self) -> None:
+        from core.profiles import create_person_profile
+
+        try:
+            prof = create_person_profile(
+                display_name=self._name_in.text(),
+                how_to_address=self._how_in.text(),
+                language=str(self._lang_cb.currentData() or "es"),
+                ui_mode=str(self._mode_cb.currentData() or "hogar"),
+                pin=self._pin_in.text(),
+            )
+            self._status.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+            self._status.setText(f"✓ Perfil '{prof['display_name']}' ({prof['ui_mode']}) creado.")
+            self.created.emit(prof["id"])
+        except Exception as exc:
+            self._status.setStyleSheet("color: #f87171; background: transparent;")
+            self._status.setText(f"✕ {exc}")
+
+    def _do_close(self) -> None:
+        self.hide()
+        self.closed.emit()
+
+
+
 
 
 
