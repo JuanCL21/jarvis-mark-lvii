@@ -901,8 +901,22 @@ class DashboardServer:
 
     # ── FastAPI app ───────────────────────────────────────────────────────
 
+    async def aclose(self) -> None:
+        """Close owned async resources (e.g. WorldIntelService HTTP client & tasks)."""
+        if self._world_intel is not None:
+            await self._world_intel.aclose()
+
     def _build_app(self) -> "FastAPI":
-        app = FastAPI(docs_url=None, redoc_url=None)
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _lifespan(_app):
+            try:
+                yield
+            finally:
+                await self.aclose()
+
+        app = FastAPI(docs_url=None, redoc_url=None, lifespan=_lifespan)
 
         def _valid(tok: str) -> bool:
             """Is this token live? Expired ones are dropped as they are found,
@@ -1465,4 +1479,7 @@ class DashboardServer:
 
         print(f"[Dashboard] {self.get_url()}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
-        await uvicorn.Server(cfg).serve()
+        try:
+            await uvicorn.Server(cfg).serve()
+        finally:
+            await self.aclose()

@@ -481,3 +481,18 @@ def test_g1_3_country_brief_parallel_partial_failure_resilience(tmp_path):
     assert brief["sources"]["news"]["ok"] is True
     assert brief["sources"]["fx"]["ok"] is True
 
+
+def test_g1_4_dashboard_shutdown_calls_world_intel_aclose(tmp_path):
+    from unittest.mock import AsyncMock
+
+    srv = ds.DashboardServer()
+    svc = WorldIntelService(cache_dir=tmp_path)
+    svc.aclose = AsyncMock(wraps=svc.aclose)
+    srv._world_intel = svc
+
+    with TestClient(srv.app):
+        pass
+
+    svc.aclose.assert_awaited_once()
+
+
