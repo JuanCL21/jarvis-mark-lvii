@@ -1691,6 +1691,7 @@ class MainWindow(QMainWindow):
         self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
         self._close_tray_btn = _btn("◉  CLOSE ACTION: TRAY", self._toggle_close_to_tray)
         _btn("⚙  CUSTOMISE ASSISTANT", self._open_customize)
+        _btn("🧬  SOUL && USER", self._open_identity_editor)
         _btn("🎧  AUDIO DEVICES", self._open_audio_devices)
         _btn("🧠  MEMORY", self._open_memory_panel)
         _btn("🧩  PLUGINS", self._open_plugin_manager)
@@ -2411,6 +2412,21 @@ class MainWindow(QMainWindow):
         self._log.append_log(
             f"SYS: Avisos al celular (ntfy) listos — tema: {config_manager.mask_ntfy_topic(topic)}"
         )
+
+    def _open_identity_editor(self):
+        self._close_drawer()
+        from core.profiles import load_profile
+        from gui.overlays import IdentityEditorOverlay
+
+        if str(load_profile().get("ui_mode") or "tecnico").lower() != "tecnico":
+            self._log.append_log("SYS: Editor SOUL/USER disponible solo en perfil técnico.")
+            return
+        cw = self.centralWidget()
+        ow, oh = IdentityEditorOverlay._OW, IdentityEditorOverlay._OH
+        ov = IdentityEditorOverlay(parent=cw)
+        ov.setGeometry((cw.width() - ow) // 2, (cw.height() - oh) // 2, ow, oh)
+        ov.closed.connect(ov.deleteLater)
+        ov.show()
 
     def _open_globe(self):
         self._close_controls()

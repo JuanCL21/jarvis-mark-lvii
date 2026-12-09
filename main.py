@@ -352,9 +352,15 @@ def _gemini_usable() -> bool:
     return bool(str(cfg.get("gemini_api_key") or "").strip()) and not cfg.get("local_only")
 
 
+def _strip_prompt_comments(text: str) -> str:
+    """Remove '# ...' comment lines from prompt.txt before sending to the model (B1.3)."""
+    kept = [ln for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def _load_system_prompt() -> str:
     try:
-        return PROMPT_PATH.read_text(encoding="utf-8")
+        return _strip_prompt_comments(PROMPT_PATH.read_text(encoding="utf-8"))
     except Exception:
         return (
             "You are JARVIS, Tony Stark's AI assistant. "
@@ -1485,6 +1491,7 @@ class JarvisLive:
 
         _names = {(d.get("name") if isinstance(d, dict) else getattr(d, "name", ""))
                   for d in _all_decls}
+        from core.profiles import build_soul_user_block
         sys_prompt = _render_prompt(sys_prompt, {
             "assistant_name": self._asst_name,
             "platform": f"{_platform.system()} {_platform.release()}".strip(),
@@ -1493,6 +1500,7 @@ class JarvisLive:
                 has_vision="screen_process" in _names,
                 has_mic=True,
             ),
+            "soul_and_user": build_soul_user_block(),
         })
 
         parts = [time_ctx, identity_ctx]

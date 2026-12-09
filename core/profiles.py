@@ -428,3 +428,129 @@ def migrate_legacy_data(
         "files_copied": copied,
         "marker": str(marker),
     }
+
+
+# ── Editable Identity: SOUL.md / USER.md (B1.3) ─────────────────────────────
+
+SOUL_MAX_CHARS = 2500
+USER_MAX_CHARS = 1500
+
+
+def _read_truncated_md(path: Path, max_chars: int, label: str) -> str:
+    if not path.is_file():
+        return ""
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+    if len(text) > max_chars:
+        print(f"[Identity] ⚠️ {label} exceeds {max_chars} chars ({len(text)}); truncating.")
+        text = text[:max_chars].rstrip()
+    return text
+
+
+def load_soul_text(pid: str | None = None) -> str:
+    """Load profile SOUL.md override if present, else install config/SOUL.md (<=2500 chars)."""
+    override = paths.soul_override_path(pid)
+    if override.is_file():
+        txt = _read_truncated_md(override, SOUL_MAX_CHARS, f"profiles/{paths.active_profile_id()}/SOUL.md")
+        if txt:
+            return txt
+    return _read_truncated_md(paths.default_soul_path(), SOUL_MAX_CHARS, "config/SOUL.md")
+
+
+def load_user_text(pid: str | None = None) -> str:
+    """Load profile USER.md (<=1500 chars)."""
+    return _read_truncated_md(paths.user_md_path(pid), USER_MAX_CHARS, f"profiles/{pid or paths.active_profile_id()}/USER.md")
+
+
+def build_soul_user_block(pid: str | None = None) -> str:
+    """Build the combined SOUL + USER identity block injected into [VOICE] of prompt.txt."""
+    soul = load_soul_text(pid)
+    user = load_user_text(pid)
+    parts: list[str] = []
+    if soul:
+        parts.append(soul)
+    if user:
+        parts.append("[USER PROFILE]\n" + user)
+    return "\n\n".join(parts)
+
+
+def save_identity_file(kind: str, content: str, *, pid: str | None = None, profile_override: bool = False) -> Path:
+    """Atomically save SOUL.md (install default or profile override) or USER.md."""
+    k = str(kind or "").strip().lower()
+    if k == "user":
+        target = paths.user_md_path(pid)
+    elif k == "soul":
+        target = paths.soul_override_path(pid) if profile_override else paths.default_soul_path()
+    else:
+        raise ValueError(f"Unknown identity file kind: {kind!r}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".md.tmp")
+    tmp.write_text(str(content or "").strip() + "\n", encoding="utf-8")
+    for attempt in range(5):
+        try:
+            os.replace(tmp, target)
+            return target
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
+    return target
+
+
+def generate_user_md_from_memory(pid: str = "juan", *, overwrite: bool = False) -> Path:
+    """Generate profiles/<pid>/USER.md strictly from existing long_term.json facts (never inventing)."""
+    target = paths.user_md_path(pid)
+    if target.is_file() and not overwrite:
+        return target
+    mpath = paths.memory_path(pid)
+    mem: dict[str, Any] = {}
+    if mpath.is_file():
+        try:
+            raw = json.loads(mpath.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                mem = raw
+        except Exception:
+            mem = {}
+
+    def _vals(section: str) -> list[str]:
+        sec = mem.get(section)
+        if not isinstance(sec, dict):
+            return []
+        out: list[str] = []
+        for k, v in sec.items():
+            val = v.get("value") if isinstance(v, dict) else v
+            if val is not None and str(val).strip():
+                out.append(f"{k}: {str(val).strip()}")
+        return out
+
+    ident = mem.get("identity") if isinstance(mem.get("identity"), dict) else {}
+    name_entry = ident.get("name")
+    name_val = (name_entry.get("value") if isinstance(name_entry, dict) else name_entry) or pid.capitalize()
+
+    lines = [
+        f"# Perfil de {name_val}",
+        "",
+        "## Nombre",
+        f"- {name_val}",
+        "",
+        "## Cómo quiere que le hablen",
+        "- En español, con trato directo, breve y técnico cuando corresponda.",
+        "",
+        "## Intereses",
+    ]
+    interests = _vals("interests") + _vals("hobbies")
+    lines.extend(f"- {x}" for x in interests) if interests else lines.append("- (Sin registros aún)")
+
+    lines.extend(["", "## Proyectos"])
+    projects = _vals("projects") + _vals("work")
+    lines.extend(f"- {x}" for x in projects) if projects else lines.append("- (Sin registros aún)")
+
+    lines.extend(["", "## Preferencias"])
+    prefs = _vals("preferences") + _vals("habits")
+    lines.extend(f"- {x}" for x in prefs) if prefs else lines.append("- (Sin registros aún)")
+
+    content = "\n".join(lines)[:USER_MAX_CHARS]
+    return save_identity_file("user", content, pid=pid)
+

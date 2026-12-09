@@ -2171,5 +2171,85 @@ class ProfileSelectorDialog(QWidget):
         self.hide()
 
 
+class IdentityEditorOverlay(QWidget):
+    """SETUP overlay (tecnico profile) to edit SOUL.md and USER.md with atomic save (B1.3)."""
+
+    closed = pyqtSignal()
+    _OW, _OH = 620, 520
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            IdentityEditorOverlay {{
+                background: {C.PANEL};
+                border: {UI_BORDER_W}px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+            }}
+        """)
+        from PyQt6.QtWidgets import QPlainTextEdit
+        from core.profiles import SOUL_MAX_CHARS, USER_MAX_CHARS, load_soul_text, load_user_text
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(6)
+
+        hdr = QLabel("🧬  IDENTIDAD (SOUL.md / USER.md)")
+        hdr.setFont(hud_font(12, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(hdr)
+
+        lbl_s = QLabel(f"SOUL.md (máx. {SOUL_MAX_CHARS} caracteres):")
+        lbl_s.setFont(hud_font(9, QFont.Weight.Bold))
+        lbl_s.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(lbl_s)
+
+        self._soul_edit = QPlainTextEdit(load_soul_text())
+        self._soul_edit.setStyleSheet(f"background: {C.PANEL2}; color: {C.PRI}; border: 1px solid {C.BORDER};")
+        lay.addWidget(self._soul_edit, 1)
+
+        lbl_u = QLabel(f"USER.md del perfil activo (máx. {USER_MAX_CHARS} caracteres):")
+        lbl_u.setFont(hud_font(9, QFont.Weight.Bold))
+        lbl_u.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(lbl_u)
+
+        self._user_edit = QPlainTextEdit(load_user_text())
+        self._user_edit.setStyleSheet(f"background: {C.PANEL2}; color: {C.PRI}; border: 1px solid {C.BORDER};")
+        lay.addWidget(self._user_edit, 1)
+
+        self._status = QLabel("")
+        self._status.setFont(hud_font(8))
+        self._status.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+        lay.addWidget(self._status)
+
+        row = QHBoxLayout()
+        save_btn = QPushButton("Guardar cambios")
+        save_btn.setFixedHeight(32)
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setStyleSheet(btn_css("primary"))
+        save_btn.clicked.connect(self._save)
+        row.addWidget(save_btn, 1)
+
+        close_btn = QPushButton("Cerrar")
+        close_btn.setFixedHeight(32)
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(btn_css("dim"))
+        close_btn.clicked.connect(self._do_close)
+        row.addWidget(close_btn)
+        lay.addLayout(row)
+
+    def _save(self) -> None:
+        from core.profiles import save_identity_file
+
+        save_identity_file("soul", self._soul_edit.toPlainText())
+        save_identity_file("user", self._user_edit.toPlainText())
+        self._status.setText("✓ SOUL.md y USER.md guardados atómicamente.")
+
+    def _do_close(self) -> None:
+        self.hide()
+        self.closed.emit()
+
+
+
 
 

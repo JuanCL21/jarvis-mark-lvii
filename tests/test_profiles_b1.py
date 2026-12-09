@@ -200,3 +200,34 @@ def test_b1_2_hogar_profile_blocks_technical_tools_and_subactions(tmp_path, monk
     finally:
         paths.set_active_profile(None)
 
+
+def test_b1_3_soul_user_injection_truncation_and_comment_stripping(tmp_path, monkeypatch):
+    """B1.3: SOUL.md/USER.md replace [VOICE] personality, enforce char limits, and strip '# ...' comments."""
+    import main as m
+
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "appdata"))
+    profiles.create_profile("tester", "Tester", ui_mode="tecnico")
+    profiles.select_profile("tester")
+    try:
+        # Comments stripped from prompt.txt
+        loaded = m._load_system_prompt()
+        assert not any(ln.lstrip().startswith("#") for ln in loaded.splitlines())
+        assert "Talk for the ear, not the eye:" in loaded
+        assert "slightly shy young woman" not in loaded
+        assert "{soul_and_user}" in loaded
+
+        # Default config/SOUL.md and config/SOUL_alternativa.md exist
+        assert paths.default_soul_path().is_file()
+        assert (paths.install_config_dir() / "SOUL_alternativa.md").is_file()
+        soul = profiles.load_soul_text("tester")
+        assert "JARVIS" in soul and len(soul) <= profiles.SOUL_MAX_CHARS
+
+        # Profile override truncation check (> 2500 chars SOUL, > 1500 chars USER)
+        profiles.save_identity_file("soul", "S" * 3000, pid="tester", profile_override=True)
+        profiles.save_identity_file("user", "U" * 2000, pid="tester")
+        assert len(profiles.load_soul_text("tester")) == profiles.SOUL_MAX_CHARS
+        assert len(profiles.load_user_text("tester")) == profiles.USER_MAX_CHARS
+    finally:
+        paths.set_active_profile(None)
+
+
