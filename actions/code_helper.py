@@ -46,12 +46,29 @@ def _clean_code(text: str) -> str:
     return text.strip()
 
 
-PROJECTS_DIR = Path.home() / "JarvisProjects"
+from memory.config_manager import DEFAULT_PROJECTS_DIR as _DEFAULT_PROJECTS_DIR
+from memory.config_manager import get_projects_dir as _cfg_projects_dir
+
+PROJECTS_DIR = _DEFAULT_PROJECTS_DIR
+
+
+def _get_projects_dir(*, ensure: bool = False) -> Path:
+    """Return the active projects folder (respecting config_manager 'projects_dir'
+    and test monkeypatches of ``PROJECTS_DIR``).
+    """
+    if PROJECTS_DIR != _DEFAULT_PROJECTS_DIR:
+        p = Path(PROJECTS_DIR).expanduser()
+        if ensure:
+            p.mkdir(parents=True, exist_ok=True)
+        return p
+    return _cfg_projects_dir(ensure=ensure)
 
 
 def _is_inside_projects_dir(path: Path) -> bool:
     try:
-        return Path(path).expanduser().resolve().is_relative_to(PROJECTS_DIR.resolve())
+        return Path(path).expanduser().resolve().is_relative_to(
+            _get_projects_dir(ensure=False).resolve()
+        )
     except Exception:
         return False
 
@@ -65,15 +82,16 @@ def _guard_write(
 ) -> str:
     """Single write guardian for ALL file-writing operations in code_helper.
 
-    If ``path`` resolves inside ``PROJECTS_DIR``, executes ``run()`` directly.
-    Otherwise, gates execution behind human confirmation (A1.2).
+    If ``path`` resolves inside the configured projects directory, executes
+    ``run()`` directly. Otherwise, gates execution behind human confirmation (A1.2).
     """
     target = Path(path).expanduser().resolve()
     if _is_inside_projects_dir(target):
         return run()
     from core import confirm
+    proj_dir = _get_projects_dir(ensure=False)
     detail = (
-        f"Se va a {action_label} en '{target}', fuera de {PROJECTS_DIR}. "
+        f"Se va a {action_label} en '{target}', fuera de {proj_dir}. "
         f"Creará o sobrescribirá ese archivo."
     )
     if extra_detail:
@@ -96,11 +114,12 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
         "bash": ".sh", "shell": ".sh", "powershell": ".ps1",
         "sql": ".sql", "json": ".json", "rust": ".rs", "go": ".go",
     }
+    proj_dir = _get_projects_dir(ensure=True)
     if output_path:
         p = Path(output_path).expanduser()
-        return p if p.is_absolute() else PROJECTS_DIR / p
+        return p if p.is_absolute() else proj_dir / p
     ext = ext_map.get((language or "python").lower(), ".py")
-    return PROJECTS_DIR / f"jarvis_code{ext}"
+    return proj_dir / f"jarvis_code{ext}"
 
 
 def _read_file(file_path: str) -> tuple[str, str]:

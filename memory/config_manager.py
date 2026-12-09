@@ -866,3 +866,31 @@ def requires_confirmation(action_key: str) -> bool:
             return True
     return False
 
+
+# ── Unified projects directory (AJ4) ─────────────────────────────────────────
+
+DEFAULT_PROJECTS_DIR: Path = (
+    Path(r"C:\dev\jarvis-proyectos")
+    if sys.platform == "win32"
+    else (Path.home() / "jarvis-proyectos")
+)
+
+
+def get_projects_dir(*, ensure: bool = True) -> Path:
+    """Return the unified projects folder used by code_helper and dev_agent."""
+    raw = str(load_api_keys().get("projects_dir") or "").strip()
+    path = Path(raw).expanduser() if raw else DEFAULT_PROJECTS_DIR
+    if ensure:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"[Config] Could not create projects_dir {path}: {exc}")
+    return path
+
+
+def save_projects_dir(path: str | Path) -> None:
+    """Persist the unified projects folder path in config/api_keys.json."""
+    cleaned = str(Path(path).expanduser()) if path else str(DEFAULT_PROJECTS_DIR)
+    _patch_config(projects_dir=cleaned)
+
+

@@ -15,10 +15,25 @@ def get_base_dir():
     return Path(__file__).resolve().parent.parent
 
 
+from memory.config_manager import DEFAULT_PROJECTS_DIR as _DEFAULT_PROJECTS_DIR
+from memory.config_manager import get_projects_dir as _cfg_projects_dir
+
 BASE_DIR         = get_base_dir()
 API_CONFIG_PATH  = BASE_DIR / "config" / "api_keys.json"
-PROJECTS_DIR     = Path.home() / "Desktop" / "JarvisProjects"
+PROJECTS_DIR     = _DEFAULT_PROJECTS_DIR
 MAX_FIX_ATTEMPTS = 5
+
+
+def _get_projects_dir(*, ensure: bool = True) -> Path:
+    """Return the unified projects directory (honoring config 'projects_dir'
+    and test monkeypatches of ``PROJECTS_DIR``).
+    """
+    if PROJECTS_DIR != _DEFAULT_PROJECTS_DIR:
+        p = Path(PROJECTS_DIR).expanduser()
+        if ensure:
+            p.mkdir(parents=True, exist_ok=True)
+        return p
+    return _cfg_projects_dir(ensure=ensure)
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
 
@@ -603,7 +618,7 @@ def _build_project(
 
     proj_name    = project_name or plan.get("project_name", "jarvis_project")
     proj_name    = re.sub(r"[^\w\-]", "_", proj_name)
-    project_dir  = PROJECTS_DIR / proj_name
+    project_dir  = _get_projects_dir(ensure=True) / proj_name
     project_dir.mkdir(parents=True, exist_ok=True)
 
     files        = plan.get("files", [])
@@ -928,8 +943,12 @@ def _resolve_folder(raw: str) -> Path | None:
     raw = (raw or "").strip().strip('"')
     if not raw:
         return None
-    for cand in (Path(raw).expanduser(), Path.home() / "Desktop" / raw,
-                 Path.home() / raw):
+    for cand in (
+        Path(raw).expanduser(),
+        _get_projects_dir(ensure=False) / raw,
+        Path.home() / "Desktop" / raw,
+        Path.home() / raw,
+    ):
         try:
             if cand.is_dir():
                 return cand.resolve()
@@ -1737,7 +1756,7 @@ def _start_build(description: str, language: str, project_name: str,
     name = re.sub(r"[^\w\-]", "_", project_name) if project_name else "new project"
     _job_name = name
     who = _coding_provider().partition("@")[2] or "the coding model"
-    _new_job(PROJECTS_DIR / name, who, description, player, kind="build")
+    _new_job(_get_projects_dir(ensure=True) / name, who, description, player, kind="build")
     return _run_job(lambda: _build_project(description, language, project_name,
                                            timeout, speak=None, player=player),
                     name, who, speak, player)

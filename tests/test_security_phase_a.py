@@ -535,3 +535,36 @@ def test_aj3_code_helper_guard_write_gates_all_writing_actions(tmp_path, monkeyp
     res_in = ch.code_helper({"action": "write", "description": "hello", "output_path": str(inside_file)})
     assert "Saved to:" in res_in
     assert inside_file.exists()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ4 — Unified configurable projects_dir across code_helper & dev_agent
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj4_unified_projects_dir_default_and_config_override(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    import actions.code_helper as ch
+    import actions.dev_agent as da
+    import memory.config_manager as cm
+
+    cfg_file = tmp_path / "api_keys.json"
+    cfg_file.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cm, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(cm, "CONFIG_FILE", cfg_file)
+
+    # 1. Default matches C:\dev\jarvis-proyectos on Windows
+    if sys.platform == "win32":
+        assert cm.DEFAULT_PROJECTS_DIR == Path(r"C:\dev\jarvis-proyectos")
+    assert ch._get_projects_dir(ensure=False) == cm.DEFAULT_PROJECTS_DIR
+    assert da._get_projects_dir(ensure=False) == cm.DEFAULT_PROJECTS_DIR
+
+    # 2. Custom config "projects_dir" is honored identically by both actions and created automatically
+    custom = tmp_path / "my_custom_projects"
+    assert not custom.exists()
+    cm.save_projects_dir(custom)
+    assert cm.get_projects_dir(ensure=True) == custom
+    assert custom.is_dir()
+    assert ch._get_projects_dir(ensure=False) == custom
+    assert da._get_projects_dir(ensure=False) == custom
+    assert ch._resolve_save_path("demo.py", "python") == custom / "demo.py"
