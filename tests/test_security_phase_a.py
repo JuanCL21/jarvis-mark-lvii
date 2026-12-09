@@ -568,3 +568,38 @@ def test_aj4_unified_projects_dir_default_and_config_override(tmp_path, monkeypa
     assert ch._get_projects_dir(ensure=False) == custom
     assert da._get_projects_dir(ensure=False) == custom
     assert ch._resolve_save_path("demo.py", "python") == custom / "demo.py"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ5 — dev_agent fallback to python -m venv when uv is missing on PATH
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj5_dev_agent_venv_fallback_when_uv_missing(tmp_path, monkeypatch):
+    import shutil
+    import sys
+    from pathlib import Path
+    import actions.dev_agent as da
+
+    proj = tmp_path / "fallback_proj"
+    proj.mkdir()
+
+    # Simulate `uv` missing from PATH
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    # 1. Real creation via `sys.executable -m venv`
+    venv_py = da._ensure_project_venv(proj)
+    assert venv_py.exists()
+    assert venv_py.resolve() != Path(sys.executable).resolve()
+    assert venv_py.resolve().is_relative_to(proj.resolve())
+
+    # 2. Installing packages without uv uses the PROJECT's venv_py, NEVER JARVIS's sys.executable
+    captured = {}
+
+    def _fake_run(cmd, *args, **kwargs):
+        captured["cmd"] = list(cmd)
+        return MagicMock(returncode=0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(da.subprocess, "run", _fake_run)
+    da._pip_install_in_project_venv(["requests"], proj)
+    assert captured["cmd"][:4] == [str(venv_py), "-m", "pip", "install"]
+    assert captured["cmd"][0] != sys.executable

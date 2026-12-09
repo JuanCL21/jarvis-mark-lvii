@@ -291,7 +291,11 @@ def _project_venv_python(project_dir: Path) -> Path:
 
 
 def _ensure_project_venv(project_dir: Path) -> Path:
-    """Create an isolated venv inside *project_dir* using `uv venv` (never JARVIS's .venv)."""
+    """Create an isolated venv inside *project_dir* using ``uv venv``.
+
+    If ``uv`` is not on PATH (or fails), falls back to ``python -m venv`` using
+    JARVIS's interpreter ONLY to create the venv — never to install packages.
+    """
     import shutil
 
     venv_dir = project_dir / ".venv"
@@ -309,6 +313,12 @@ def _ensure_project_venv(project_dir: Path) -> Path:
         )
         if res.returncode == 0 and venv_py.exists():
             return venv_py
+        # Clean up any partial directory before falling back to stdlib venv
+        if venv_dir.exists():
+            shutil.rmtree(venv_dir, ignore_errors=True)
+        print(f"[DevAgent] uv venv failed (rc={res.returncode}); falling back to python -m venv.")
+    else:
+        print("[DevAgent] uv not found on PATH; creating project venv with python -m venv.")
 
     res2 = subprocess.run(
         [sys.executable, "-m", "venv", str(venv_dir)],
@@ -327,11 +337,14 @@ def _pip_install_in_project_venv(packages: list[str], project_dir: Path, timeout
     venv_py = _ensure_project_venv(project_dir)
     if venv_py.resolve() == Path(sys.executable).resolve():
         raise RuntimeError("Refused: project venv resolves to JARVIS's own interpreter.")
+    if not venv_py.resolve().is_relative_to(project_dir.resolve()):
+        raise RuntimeError("Refused: project venv interpreter is outside the project directory.")
 
     uv_bin = shutil.which("uv")
     if uv_bin:
         cmd = [uv_bin, "pip", "install", "--python", str(venv_py)] + list(packages)
     else:
+        # Strictly invoke the PROJECT's own venv python — never sys.executable
         cmd = [str(venv_py), "-m", "pip", "install"] + list(packages)
     return subprocess.run(
         cmd,
