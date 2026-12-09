@@ -455,3 +455,29 @@ def test_dashboard_world_endpoints_auth_and_payloads(tmp_path):
         asyncio.run(srv.emit_globe_focus(iso2="CO", lat=4.6, lon=-74.1))
         msg = ws.receive_json()
         assert msg == {"type": "globe_focus", "iso2": "CO", "lat": 4.6, "lon": -74.1}
+
+
+def test_g1_3_country_brief_parallel_partial_failure_resilience(tmp_path):
+    """If one component raises or fails, the others still return in CountryBrief."""
+    srv = ds.DashboardServer()
+    mock_client = _make_mock_client(wb_status=503)
+    svc = WorldIntelService(cache_dir=tmp_path, client=mock_client, max_retries=0, backoff_base=0.0)
+    srv._world_intel = svc
+
+    key = srv.new_key(expiry_secs=60)
+    client = TestClient(srv.app)
+    tok = client.post("/login", json={"pin": key}).json()["token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    r = client.get("/api/world/country/CO", headers=headers)
+    assert r.status_code == 200
+    brief = r.json()
+    assert brief["iso2"] == "CO"
+    assert len(brief["news"]) >= 1
+    assert brief["fx"]["currency"] == "COP"
+    assert brief["fx"]["rate_vs_usd"] == pytest.approx(3509.311257)
+    assert brief["economy"]["gdp"] is None
+    assert brief["sources"]["economy"]["ok"] is False
+    assert brief["sources"]["news"]["ok"] is True
+    assert brief["sources"]["fx"]["ok"] is True
+

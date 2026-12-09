@@ -350,17 +350,49 @@ class WorldIntelService:
         c_lat = meta.get("lat")
         c_lon = meta.get("lon")
 
-        (
-            (news_list, news_meta),
-            (econ_data, econ_meta),
-            (fx_table, fx_meta),
-            layers_data,
-        ) = await asyncio.gather(
+        raw_results = await asyncio.gather(
             self.get_country_news(code, lang=lang, native=native),
             self.get_economy(code),
             self.get_fx_table(),
             self.get_layers(("quake", "disaster")),
+            return_exceptions=True,
         )
+
+        def _unpack(idx: int, default_val: Any, src_name: str) -> tuple[Any, dict[str, Any]]:
+            res = raw_results[idx]
+            if isinstance(res, BaseException):
+                return default_val, {
+                    "source": src_name,
+                    "stale": True,
+                    "age_seconds": None,
+                    "ok": False,
+                    "error": f"{type(res).__name__}: {res}",
+                }
+            return res
+
+        news_list, news_meta = _unpack(0, [], "gnews")
+        econ_data, econ_meta = _unpack(1, {"gdp": None, "inflation": None, "year": None}, "worldbank")
+        fx_table, fx_meta = _unpack(
+            2,
+            {"base": "USD", "rates": {}, "updated": None, "source": None, "attribution": None},
+            "fx",
+        )
+        layers_raw = raw_results[3]
+        if isinstance(layers_raw, BaseException):
+            layers_data: dict[str, Any] = {
+                "events": [],
+                "sources": {
+                    "layers": {
+                        "source": "layers",
+                        "stale": True,
+                        "age_seconds": None,
+                        "ok": False,
+                        "error": f"{type(layers_raw).__name__}: {layers_raw}",
+                    }
+                },
+            }
+        else:
+            layers_data = layers_raw
 
         rates = fx_table.get("rates") or {}
         fx_info = {
