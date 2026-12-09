@@ -125,3 +125,78 @@ def test_b1_1_two_isolated_profiles_selector_and_pin(tmp_path, monkeypatch):
     assert memory_manager.load_memory()["identity"] == {}
 
     paths.set_active_profile(None)
+
+
+def test_b1_2_hogar_profile_blocks_technical_tools_and_subactions(tmp_path, monkeypatch):
+    """B1.2: hogar profile omits technical tools from declarations AND blocks execution."""
+    import asyncio
+    from types import SimpleNamespace
+    import main as m
+    from core.action_loader import discover_actions
+
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "appdata"))
+    hogar = profiles.create_profile("mama", "Mamá", ui_mode="hogar")
+    profiles.select_profile("mama")
+    try:
+        reg = discover_actions(Path("actions"))
+        all_decls = list(m.TOOL_DECLARATIONS) + reg.get_tool_declarations()
+        filtered = profiles.filter_declarations_for_profile(all_decls, hogar)
+        names = {d["name"] for d in filtered}
+
+        # Technical tools MUST NOT be offered to hogar
+        forbidden = {
+            "code_helper",
+            "dev_agent",
+            "file_processor",
+            "file_controller",
+            "game_updater",
+            "computer_control",
+            "desktop_control",
+            "system_status",
+        }
+        assert forbidden.isdisjoint(names), f"Forbidden tools leaked into hogar: {forbidden & names}"
+
+        # Allowed hogar tools MUST be present
+        expected_allowed = {
+            "web_search",
+            "world_intel",
+            "reminder",
+            "routines",
+            "open_app",
+            "video_player",
+            "youtube_video",
+            "weather_report",
+            "computer_settings",
+            "send_message",
+            "background_tasks",
+            "save_memory",
+            "recall_memory",
+            "undo",
+            "screen_process",
+            "close_camera",
+            "shutdown_jarvis",
+        }
+        assert expected_allowed.issubset(names)
+
+        # Defense in depth: direct execution blocked for forbidden tools & sub-actions
+        for bad_tool in forbidden:
+            ok, msg = profiles.check_tool_sub_permission(bad_tool, {}, hogar)
+            assert ok is False and "no está disponible" in msg
+
+        assert profiles.check_tool_sub_permission("computer_settings", {"action": "volume_up"}, hogar)[0] is True
+        assert profiles.check_tool_sub_permission("computer_settings", {"action": "shutdown"}, hogar)[0] is False
+        assert profiles.check_tool_sub_permission("computer_settings", {"action": "restart"}, hogar)[0] is False
+        assert profiles.check_tool_sub_permission("computer_settings", {"action": "toggle_wifi"}, hogar)[0] is False
+        assert profiles.check_tool_sub_permission("background_tasks", {"agent": "researcher"}, hogar)[0] is True
+        assert profiles.check_tool_sub_permission("background_tasks", {"agent": "general"}, hogar)[0] is False
+
+        # Verify JarvisLive._execute_tool returns outcome.failed without executing
+        dummy_live = m.JarvisLive.__new__(m.JarvisLive)
+        dummy_live.ui = SimpleNamespace(set_state=lambda _s: None, muted=False)
+        fc = SimpleNamespace(id="call-1", name="code_helper", args={"action": "run"})
+        resp = asyncio.run(dummy_live._execute_tool(fc))
+        assert "status=failed" in resp.response["result"]
+        assert "no está disponible" in resp.response["result"]
+    finally:
+        paths.set_active_profile(None)
+

@@ -1451,6 +1451,13 @@ class JarvisLive:
                       + self._action_registry.get_tool_declarations()
                       + self._plugin_registry.get_tool_declarations())
 
+        # B1.2: Filter declarations by active profile's tools_enabled (saves tokens)
+        try:
+            from core.profiles import filter_declarations_for_profile
+            _all_decls = filter_declarations_for_profile(_all_decls)
+        except Exception:
+            pass
+
         # An engine that cannot do something is not offered the tool for it.
         #
         # This is why capabilities are data rather than a pile of conditions: the
@@ -1603,6 +1610,23 @@ class JarvisLive:
 
         print(f"[JARVIS] 🔧 {name}  {args}")
         _t_tool = time.monotonic()
+
+        # B1.2 defense in depth: block disallowed tools or sub-actions at execution time
+        try:
+            from core.profiles import check_tool_sub_permission
+            _ok_perm, _deny_msg = check_tool_sub_permission(name, args)
+            if not _ok_perm:
+                from core import outcome as _outcome
+                _denied = _outcome.failed(name, _deny_msg)
+                print(f"[Profiles] 🚫 Blocked tool '{name}': {_deny_msg}")
+                return types.FunctionResponse(
+                    id=fc.id,
+                    name=name,
+                    response={"result": _denied},
+                )
+        except Exception:
+            pass
+
         self.ui.set_state("THINKING")
 
 

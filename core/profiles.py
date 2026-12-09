@@ -276,6 +276,24 @@ def is_tool_allowed(tool_name: str, profile: dict[str, Any] | None = None) -> bo
     return str(tool_name or "").strip() in set(allowed)
 
 
+def filter_declarations_for_profile(
+    declarations: list[Any],
+    profile: dict[str, Any] | None = None,
+) -> list[Any]:
+    """Filter tool declarations to only those allowed by the active/given profile (B1.2)."""
+    prof = profile if profile is not None else load_profile()
+    allowed = prof.get("tools_enabled")
+    if allowed is None:
+        return list(declarations)
+    allowed_set = set(allowed)
+    out = []
+    for d in declarations:
+        dname = d.get("name") if isinstance(d, dict) else getattr(d, "name", "")
+        if dname in allowed_set:
+            out.append(d)
+    return out
+
+
 def check_tool_sub_permission(
     tool_name: str,
     parameters: dict[str, Any] | None = None,
