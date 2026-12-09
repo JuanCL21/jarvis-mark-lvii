@@ -139,6 +139,14 @@ class JarvisUI:
         self._win.on_remote_clicked = cb
 
     @property
+    def on_globe_clicked(self):
+        return self._win.on_globe_clicked
+
+    @on_globe_clicked.setter
+    def on_globe_clicked(self, cb):
+        self._win.on_globe_clicked = cb
+
+    @property
     def on_interrupt(self):
         return self._win.on_interrupt
 

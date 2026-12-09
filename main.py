@@ -651,6 +651,7 @@ class JarvisLive:
         self.ui.ptt_hold          = self._on_ptt
         self.ui.on_text_command   = self._on_text_command
         self.ui.on_remote_clicked = self._make_remote_key
+        self.ui.on_globe_clicked  = self._make_globe_url
         self.ui.on_interrupt      = self.interrupt
         self.ui.on_voice_change   = self._on_voice_change     # voice picker → rebuild session
         self.ui.on_audio_device_change = self._on_audio_device_change
@@ -1232,6 +1233,15 @@ class JarvisLive:
         # this object — it only ever sees what this callback returns.
         return (url, key, f"{url}/auto-login?key={key}", manual,
                 getattr(self._dashboard, "_bind_error", "") or "")
+
+    def _make_globe_url(self) -> str | None:
+        if not self._dashboard:
+            self.ui.write_log("SYS: Dashboard unavailable — Globo cannot open.")
+            return None
+        if getattr(self._dashboard, "_bind_error", ""):
+            self.ui.write_log(f"SYS: Dashboard bind error: {self._dashboard._bind_error}")
+            return None
+        return self._dashboard.make_globe_auto_login_url(expiry_secs=60)
 
     def _on_text_command(self, text: str):
         if not self._loop or not self.session:

@@ -844,6 +844,13 @@ class DashboardServer:
     def _is_loopback_host(host: str) -> bool:
         return host in ("127.0.0.1", "::1", "localhost")
 
+    def make_globe_auto_login_url(self, expiry_secs: int = 60) -> str:
+        """Create a 60s loopback-only one-time auto-login URL opening /globe."""
+        key = self.new_key(expiry_secs=expiry_secs, loopback_only=True)
+        scheme = "https" if self._ssl_enabled() else "http"
+        port = SECURE_PORT if self._ssl_enabled() else PORT
+        return f"{scheme}://127.0.0.1:{port}/auto-login?key={key}&next=/globe"
+
     @staticmethod
     def _read_config() -> dict:
         try:
@@ -1109,7 +1116,8 @@ class DashboardServer:
                 {"type": "sys", "text": "Remote connection established via QR code."}
             ))
 
-            next_js = json.dumps(target_next)
+            import json as _json
+            next_js = _json.dumps(target_next)
             return HTMLResponse(f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
 <style>

@@ -147,6 +147,7 @@ class MainWindow(QMainWindow):
 
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
+        self.on_globe_clicked  = None   # callable: () -> str | None (auto-login URL for /globe)
         self.on_interrupt      = None   # callable: () -> None — stop JARVIS mid-speech
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
@@ -1734,6 +1735,9 @@ class MainWindow(QMainWindow):
         self._hud_btn.clicked.connect(self._toggle_hud_style)
         self._refresh_hud_btn()
 
+        self._globe_btn = _row(QPushButton("🌐  GLOBO"), self._BTN_DIM)
+        self._globe_btn.clicked.connect(self._open_globe)
+
         w.adjustSize()
         return w
 
@@ -2371,6 +2375,19 @@ class MainWindow(QMainWindow):
         ov.show()
         self._remote_overlay = ov
         self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
+
+    def _open_globe(self):
+        self._close_controls()
+        if not self.on_globe_clicked:
+            self._log.append_log("SYS: Dashboard not running — Globo unavailable.")
+            return
+        url = self.on_globe_clicked()
+        if not url:
+            self._log.append_log("SYS: Could not generate Globo session link.")
+            return
+        import webbrowser
+        webbrowser.open(url)
+        self._log.append_log("SYS: Abriendo Globo de Inteligencia Mundial en el navegador.")
 
     # ── Auto-start & Close-to-tray ──────────────────────────────────────────────
 
