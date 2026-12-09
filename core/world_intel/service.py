@@ -694,8 +694,12 @@ class WorldIntelService:
     async def aclose(self) -> None:
         await self.stop_background_alerts()
         if self._client is not None and self._client is not self._external_client:
-            await self._client.aclose()
+            try:
+                await self._client.aclose()
+            except RuntimeError:
+                pass
             self._client = None
+            self._client_loop = None
 
 
 _DEFAULT_SERVICE: WorldIntelService | None = None

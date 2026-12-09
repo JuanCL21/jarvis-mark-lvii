@@ -459,15 +459,23 @@ class WorldAlertWatcher:
         return False
 
     def _run_loop(self) -> None:
-        while not self._stop_event.is_set():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            while not self._stop_event.is_set():
+                try:
+                    if not self._rules_fn():
+                        break
+                    loop.run_until_complete(self.check_once())
+                except Exception as exc:
+                    print(f"[WorldAlerts] Poll error: {exc}")
+                # Wake up every 15s to check stop_event or next due poll
+                self._stop_event.wait(timeout=15.0)
+        finally:
             try:
-                if not self._rules_fn():
-                    break
-                asyncio.run(self.check_once())
-            except Exception as exc:
-                print(f"[WorldAlerts] Poll error: {exc}")
-            # Wake up every 15s to check stop_event or next due poll
-            self._stop_event.wait(timeout=15.0)
+                loop.close()
+            except Exception:
+                pass
 
     async def check_once(
         self,
