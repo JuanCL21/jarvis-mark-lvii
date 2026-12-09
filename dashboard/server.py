@@ -780,7 +780,30 @@ class DashboardServer:
         self._bind_error: str = ""
         self._login_html                  = _read("login.html")
         self._app_html                    = _read("app.html")
+        self._world_intel                 = None
         self.app                          = self._build_app()
+
+    def _get_world_intel(self):
+        if self._world_intel is None:
+            from core.world_intel import get_world_intel_service
+            self._world_intel = get_world_intel_service()
+        return self._world_intel
+
+    async def emit_globe_focus(
+        self,
+        *,
+        iso2: str | None = None,
+        lat: float | None = None,
+        lon: float | None = None,
+    ) -> None:
+        """Broadcast a globe_focus event over WebSocket to move the dashboard globe."""
+        payload: dict = {"type": "globe_focus"}
+        if iso2:
+            payload["iso2"] = str(iso2).strip().upper()
+        if lat is not None and lon is not None:
+            payload["lat"] = float(lat)
+            payload["lon"] = float(lon)
+        await self.broadcast(payload)
 
     # ── one-time key management ───────────────────────────────────────────
 
@@ -1299,6 +1322,46 @@ class DashboardServer:
             finally:
                 self._clients.discard(websocket)
                 self._ws_tokens.pop(websocket, None)
+
+        # ── World Intelligence API (G1) ───────────────────────────────────
+
+        @app.get("/api/world/layers")
+        async def world_layers_ep(req: Request, kinds: str = "quake,disaster"):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            raw_kinds = [k.strip().lower() for k in kinds.split(",") if k.strip()]
+            valid = [k for k in raw_kinds if k in ("quake", "disaster", "conflict")]
+            if not valid:
+                return JSONResponse(
+                    {"error": "Invalid kinds; expected comma-separated quake,disaster,conflict"},
+                    status_code=400,
+                )
+            svc = self._get_world_intel()
+            data = await svc.get_layers(valid)
+            return JSONResponse(data)
+
+        @app.get("/api/world/country/{iso2}")
+        async def world_country_ep(iso2: str, req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            from core.world_intel.models import normalize_iso2
+            code = normalize_iso2(iso2)
+            if not code:
+                return JSONResponse({"error": "Invalid ISO2 country code"}, status_code=400)
+            svc = self._get_world_intel()
+            brief = await svc.get_country_brief(code)
+            return JSONResponse(brief.to_dict())
+
+        @app.get("/api/world/topic")
+        async def world_topic_ep(req: Request, q: str = ""):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            query = q.strip()
+            if not query or len(query) > 200:
+                return JSONResponse({"error": "Query parameter 'q' is required (1-200 chars)"}, status_code=400)
+            svc = self._get_world_intel()
+            data = await svc.get_topic_news(query)
+            return JSONResponse(data)
 
         return app
 
