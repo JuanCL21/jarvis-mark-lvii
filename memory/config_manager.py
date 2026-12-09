@@ -894,3 +894,29 @@ def save_projects_dir(path: str | Path) -> None:
     _patch_config(projects_dir=cleaned)
 
 
+# ── Allowed filesystem roots (AJ6) ───────────────────────────────────────────
+
+DEFAULT_ALLOWED_ROOTS: tuple[Path, ...] = (
+    (Path.home(), Path(r"C:\dev"))
+    if sys.platform == "win32"
+    else (Path.home(),)
+)
+
+
+def get_allowed_roots() -> list[Path]:
+    """Return configured filesystem roots accessible to file_controller & file_processor."""
+    raw = load_api_keys().get("allowed_roots")
+    if isinstance(raw, list):
+        parsed = [Path(str(item).strip()).expanduser() for item in raw if str(item).strip()]
+        if parsed:
+            return parsed
+    return list(DEFAULT_ALLOWED_ROOTS)
+
+
+def save_allowed_roots(roots: list[str | Path]) -> None:
+    """Persist allowed filesystem roots in config/api_keys.json."""
+    cleaned = [str(Path(r).expanduser()) for r in (roots or []) if str(r).strip()]
+    _patch_config(allowed_roots=cleaned)
+
+
+

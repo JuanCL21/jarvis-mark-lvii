@@ -603,3 +603,57 @@ def test_aj5_dev_agent_venv_fallback_when_uv_missing(tmp_path, monkeypatch):
     da._pip_install_in_project_venv(["requests"], proj)
     assert captured["cmd"][:4] == [str(venv_py), "-m", "pip", "install"]
     assert captured["cmd"][0] != sys.executable
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ6 — Configurable allowed_roots (Home + C:\dev) with sensitive blocklist
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj6_allowed_roots_allows_dev_py_and_blocks_jarvis_config(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    import actions.file_controller as fc
+    import actions.file_processor as fp
+    import memory.config_manager as cm
+
+    cfg_file = tmp_path / "api_keys.json"
+    cfg_file.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cm, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(cm, "CONFIG_FILE", cfg_file)
+
+    # 1. Default allowed_roots includes Path.home() and C:\dev on Windows
+    roots = cm.get_allowed_roots()
+    assert Path.home() in roots
+    if sys.platform == "win32":
+        assert Path(r"C:\dev") in roots
+
+    # 2. Reading a .py inside C:\dev\activos\jarvis-mark-lvii works in BOTH file_controller and file_processor
+    sample_py = Path(fc._PROJECT_ROOT) / "core" / "outcome.py"
+    assert fc._is_safe_path(sample_py) is True
+    assert fp._is_allowed_path(sample_py) is True
+    read_out = fc.read_file(str(sample_py))
+    assert "Access denied" not in read_out
+    assert "<<<UNTRUSTED" in read_out
+
+    # 3. Reading C:\dev\activos\jarvis-mark-lvii\config\api_keys.json (or anything in config/) is BLOCKED
+    secret_cfg = Path(fc._PROJECT_ROOT) / "config" / "api_keys.json"
+    other_cfg = Path(fc._PROJECT_ROOT) / "config" / "anything.txt"
+    env_file = Path(fc._PROJECT_ROOT) / ".env"
+    for blocked in (secret_cfg, other_cfg, env_file, Path.home() / ".ssh" / "id_rsa"):
+        assert fc._is_safe_path(blocked) is False, f"file_controller should block {blocked}"
+        assert fp._is_allowed_path(blocked) is False, f"file_processor should block {blocked}"
+
+    fc_res = fc.read_file(str(secret_cfg))
+    assert "Access denied" in fc_res
+    fp_res = fp.file_processor({"file_path": str(secret_cfg), "action": "validate"})
+    assert "Access denied" in fp_res
+
+    # 4. Custom allowed_roots in config overrides defaults
+    custom_root = tmp_path / "sandbox_root"
+    custom_root.mkdir()
+    ok_file = custom_root / "notes.txt"
+    ok_file.write_text("allowed", encoding="utf-8")
+    cm.save_allowed_roots([custom_root])
+    assert fc._is_safe_path(ok_file) is True
+    assert fp._is_allowed_path(ok_file) is True
+    assert fc._is_safe_path(sample_py) is False

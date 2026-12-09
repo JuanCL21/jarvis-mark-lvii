@@ -30,32 +30,14 @@ from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
-from actions.file_controller import _is_safe_path as _fc_is_safe_path
+from actions.file_controller import (
+    _is_blocked_sensitive_path,
+    _is_safe_path as _fc_is_safe_path,
+)
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _MAX_EXTRACT_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 _MAX_EXTRACT_FILES = 10_000
-
-_BLOCKED_PARTS_SEQUENCES: tuple[tuple[str, ...], ...] = (
-    ("config", "certs"),
-    ("config", "whatsapp_web"),
-    (".ssh",),
-    (".aws",),
-    (".gnupg",),
-    (".kube",),
-    ("google", "chrome", "user data"),
-    ("microsoft", "edge", "user data"),
-    ("bravesoftware", "brave-browser", "user data"),
-    ("mozilla", "firefox", "profiles"),
-    ("opera software",),
-    ("vivaldi", "user data"),
-    ("jarvis", "profiles"),
-    ("appdata", "roaming", "microsoft", "credentials"),
-    ("appdata", "local", "microsoft", "credentials"),
-    ("appdata", "roaming", "microsoft", "protect"),
-    ("appdata", "roaming", "microsoft", "vault"),
-    ("appdata", "local", "microsoft", "vault"),
-)
 
 
 def _uploads_roots() -> list[Path]:
@@ -69,47 +51,8 @@ def _uploads_roots() -> list[Path]:
     return roots
 
 
-def _contains_subsequence(parts: tuple[str, ...], seq: tuple[str, ...]) -> bool:
-    n = len(seq)
-    if n == 0 or len(parts) < n:
-        return False
-    for i in range(len(parts) - n + 1):
-        if parts[i : i + n] == seq:
-            return True
-    return False
-
-
-def _is_blocked_sensitive_path(target: Path) -> bool:
-    """Return True if *target* points to secrets, SSH keys, browser profiles, or AppData credentials."""
-    try:
-        resolved = target.resolve()
-    except Exception:
-        return True
-
-    name_low = resolved.name.lower()
-    if name_low == ".env" or (name_low.startswith(".env.") and name_low != ".env.example"):
-        return True
-
-    parts_low = tuple(p.lower() for p in resolved.parts)
-    if name_low == "api_keys.json" and "config" in parts_low:
-        return True
-    try:
-        if resolved == (_PROJECT_ROOT / "config" / "api_keys.json").resolve():
-            return True
-        certs_dir = (_PROJECT_ROOT / "config" / "certs").resolve()
-        if resolved == certs_dir or resolved.is_relative_to(certs_dir):
-            return True
-    except Exception:
-        return True
-
-    for seq in _BLOCKED_PARTS_SEQUENCES:
-        if _contains_subsequence(parts_low, seq):
-            return True
-    return False
-
-
 def _is_allowed_path(target: Path) -> bool:
-    """Allow only paths inside Path.home() or uploads dir, never sensitive locations."""
+    """Allow only paths inside configured allowed_roots or uploads dir, never sensitive locations."""
     if _is_blocked_sensitive_path(target):
         return False
     if _fc_is_safe_path(target):

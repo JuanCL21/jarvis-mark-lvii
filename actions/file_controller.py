@@ -90,17 +90,91 @@ def _restore_from_trash(original: Path) -> str:
             f"automatically, but it is there and can be restored by hand.")
 
 
-_SAFE_ROOTS: list[Path] = [
-    Path.home(),
-]
+from memory.config_manager import DEFAULT_ALLOWED_ROOTS as _DEFAULT_ALLOWED_ROOTS
+from memory.config_manager import get_allowed_roots as _cfg_allowed_roots
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_JARVIS_CONFIG_DIR = _PROJECT_ROOT / "config"
+
+_BLOCKED_PARTS_SEQUENCES: tuple[tuple[str, ...], ...] = (
+    ("config", "certs"),
+    ("config", "whatsapp_web"),
+    (".ssh",),
+    (".aws",),
+    (".gnupg",),
+    (".kube",),
+    ("google", "chrome", "user data"),
+    ("microsoft", "edge", "user data"),
+    ("bravesoftware", "brave-browser", "user data"),
+    ("mozilla", "firefox", "profiles"),
+    ("opera software",),
+    ("vivaldi", "user data"),
+    ("jarvis", "profiles"),
+    ("appdata", "roaming", "microsoft", "credentials"),
+    ("appdata", "local", "microsoft", "credentials"),
+    ("appdata", "roaming", "microsoft", "protect"),
+    ("appdata", "roaming", "microsoft", "vault"),
+    ("appdata", "local", "microsoft", "vault"),
+)
+
+_SAFE_ROOTS: list[Path] = list(_DEFAULT_ALLOWED_ROOTS)
+
+
+def _contains_subsequence(parts: tuple[str, ...], seq: tuple[str, ...]) -> bool:
+    n = len(seq)
+    if n == 0 or len(parts) < n:
+        return False
+    for i in range(len(parts) - n + 1):
+        if parts[i : i + n] == seq:
+            return True
+    return False
+
+
+def _is_blocked_sensitive_path(target: Path) -> bool:
+    """Return True if *target* points to secrets, JARVIS's own config/ folder,
+    SSH/cloud keys, browser profiles, or AppData credential stores."""
+    try:
+        resolved = target.resolve()
+    except Exception:
+        return True
+
+    name_low = resolved.name.lower()
+    if name_low == ".env" or (name_low.startswith(".env.") and name_low != ".env.example"):
+        return True
+
+    parts_low = tuple(p.lower() for p in resolved.parts)
+    if name_low == "api_keys.json" and "config" in parts_low:
+        return True
+    try:
+        cfg_dir = _JARVIS_CONFIG_DIR.resolve()
+        if resolved == cfg_dir or resolved.is_relative_to(cfg_dir):
+            return True
+    except Exception:
+        return True
+
+    for seq in _BLOCKED_PARTS_SEQUENCES:
+        if _contains_subsequence(parts_low, seq):
+            return True
+    return False
+
+
+def _get_safe_roots() -> list[Path]:
+    """Active allowed filesystem roots (respecting config_manager 'allowed_roots'
+    and any test monkeypatches of ``_SAFE_ROOTS``)."""
+    if _SAFE_ROOTS != list(_DEFAULT_ALLOWED_ROOTS):
+        return list(_SAFE_ROOTS)
+    return _cfg_allowed_roots()
+
 
 def _is_safe_path(target: Path) -> bool:
-    """Is the given path inside _SAFE_ROOTS? If not, reject the operation."""
+    """Is the given path inside allowed_roots AND not a blocked sensitive path?"""
+    if _is_blocked_sensitive_path(target):
+        return False
     try:
         resolved = target.resolve()
         return any(
             resolved == root.resolve() or resolved.is_relative_to(root.resolve())
-            for root in _SAFE_ROOTS
+            for root in _get_safe_roots()
         )
     except Exception:
         return False
@@ -275,10 +349,11 @@ def delete_file(path: str, name: str = "") -> str:
         if not target.exists():
             return f"Not found: {target.name}"
 
-        # Safe-directory check — protect critical user folders
+        # Safe-directory check — protect critical user folders and configured roots
         protected = {
             _get_desktop(), _get_downloads(), _get_documents(),
-            _get_pictures(), _get_music(), _get_videos(), Path.home()
+            _get_pictures(), _get_music(), _get_videos(), Path.home(),
+            *_get_safe_roots(),
         }
         if target.resolve() in {p.resolve() for p in protected}:
             return f"Protected directory, cannot delete: {target.name}"
