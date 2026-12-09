@@ -158,6 +158,7 @@ class CountryBrief:
         }
     )
     events: list[dict[str, Any]] = field(default_factory=list)
+    events_pending: bool = False
     stale: bool = False
     sources: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -170,6 +171,7 @@ class CountryBrief:
             "economy": self.economy,
             "fx": self.fx,
             "events": self.events,
+            "events_pending": self.events_pending,
             "stale": self.stale,
             "sources": self.sources,
         }

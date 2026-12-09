@@ -496,3 +496,31 @@ def test_g1_4_dashboard_shutdown_calls_world_intel_aclose(tmp_path):
     svc.aclose.assert_awaited_once()
 
 
+def test_g2_1_country_brief_does_not_wait_for_layers_and_sets_events_pending(tmp_path):
+    """get_country_brief() must never trigger USGS/GDACS network calls."""
+    calls: list[str] = []
+    srv = ds.DashboardServer()
+    srv._world_intel = WorldIntelService(
+        cache_dir=tmp_path, client=_make_mock_client(call_log=calls), backoff_base=0.0
+    )
+    key = srv.new_key(expiry_secs=60)
+    tc = TestClient(srv.app)
+    tok = tc.post("/login", json={"pin": key}).json()["token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    # Cold call before /api/world/layers -> events_pending=True and zero USGS/GDACS calls
+    r1 = tc.get("/api/world/country/CO", headers=headers)
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert b1["events_pending"] is True
+    assert b1["events"] == []
+    assert not any("usgs.gov" in u or "gdacs.org" in u for u in calls)
+
+    # After /api/world/layers populates cache -> events_pending=False
+    assert tc.get("/api/world/layers?kinds=quake,disaster", headers=headers).status_code == 200
+    r2 = tc.get("/api/world/country/CO", headers=headers)
+    assert r2.status_code == 200
+    assert r2.json()["events_pending"] is False
+
+
+

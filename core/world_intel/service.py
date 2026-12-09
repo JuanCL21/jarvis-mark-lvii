@@ -35,7 +35,7 @@ from core.world_intel.sources.base import DEFAULT_HEADERS
 from memory import config_manager
 
 VALID_LAYER_KINDS = frozenset({"quake", "disaster", "conflict"})
-NEARBY_RADIUS_KM = 1200.0
+NEARBY_RADIUS_KM = 500.0
 QUAKE_ALERT_INTERVAL_SECS = 300.0
 QUAKE_ALERT_MIN_MAG = 4.5
 
@@ -339,7 +339,12 @@ class WorldIntelService:
     async def get_country_brief(
         self, iso2: str, *, lang: str | None = None, native: bool = False
     ) -> CountryBrief:
-        """Assemble a complete CountryBrief for the given ISO2 country code."""
+        """Assemble CountryBrief in parallel (news, economy, fx).
+
+        Does NOT wait for get_layers() over the network: uses only already-cached
+        quake/disaster layers so cold latency stays < 1.5 s. Sets
+        `events_pending=True` when either layer is not yet cached.
+        """
         code = normalize_iso2(iso2)
         if not code:
             raise ValueError(f"Invalid ISO2 country code: {iso2!r}")
@@ -354,7 +359,6 @@ class WorldIntelService:
             self.get_country_news(code, lang=lang, native=native),
             self.get_economy(code),
             self.get_fx_table(),
-            self.get_layers(("quake", "disaster")),
             return_exceptions=True,
         )
 
@@ -377,22 +381,17 @@ class WorldIntelService:
             {"base": "USD", "rates": {}, "updated": None, "source": None, "attribution": None},
             "fx",
         )
-        layers_raw = raw_results[3]
-        if isinstance(layers_raw, BaseException):
-            layers_data: dict[str, Any] = {
-                "events": [],
-                "sources": {
-                    "layers": {
-                        "source": "layers",
-                        "stale": True,
-                        "age_seconds": None,
-                        "ok": False,
-                        "error": f"{type(layers_raw).__name__}: {layers_raw}",
-                    }
-                },
-            }
-        else:
-            layers_data = layers_raw
+
+        # Read ONLY already-cached layers (never block on USGS/GDACS network calls)
+        cached_quakes = self.cache.get("layer_quakes", self.usgs.ttl_seconds, allow_stale=True)
+        cached_disasters = self.cache.get("layer_disasters", self.gdacs.ttl_seconds, allow_stale=True)
+        events_pending = cached_quakes is None or cached_disasters is None
+
+        layer_events: list[dict[str, Any]] = []
+        if cached_quakes is not None:
+            layer_events.extend(cached_quakes.data or [])
+        if cached_disasters is not None:
+            layer_events.extend(cached_disasters.data or [])
 
         rates = fx_table.get("rates") or {}
         fx_info = {
@@ -404,7 +403,7 @@ class WorldIntelService:
         }
 
         nearby: list[dict[str, Any]] = []
-        for ev in layers_data.get("events") or []:
+        for ev in layer_events:
             if ev.get("country_iso2") == code:
                 nearby.append(ev)
                 continue
@@ -418,12 +417,12 @@ class WorldIntelService:
                 <= NEARBY_RADIUS_KM
             ):
                 nearby.append(ev)
+        nearby.sort(key=lambda e: e.get("time", ""), reverse=True)
 
         sources_status = {
             "news": news_meta,
             "economy": econ_meta,
             "fx": fx_meta,
-            **layers_data.get("sources", {}),
         }
         any_stale = any(bool(m.get("stale")) for m in sources_status.values())
 
@@ -435,6 +434,7 @@ class WorldIntelService:
             economy=econ_data,
             fx=fx_info,
             events=nearby[:12],
+            events_pending=events_pending,
             stale=any_stale,
             sources=sources_status,
         )
