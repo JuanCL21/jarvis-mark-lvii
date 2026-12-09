@@ -20,7 +20,13 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from core.world_intel.cache import WorldCache
-from core.world_intel.countries import get_country, get_local_time, haversine_km
+from core.world_intel.countries import get_country, get_local_time
+from core.world_intel.geo import (
+    NEARBY_BORDER_KM,
+    enrich_event_country,
+    get_country_meta,
+    is_near_country,
+)
 from core.world_intel.models import CountryBrief, Event, normalize_iso2
 from core.world_intel.sources import (
     EMSCSource,
@@ -35,9 +41,14 @@ from core.world_intel.sources.base import DEFAULT_HEADERS
 from memory import config_manager
 
 VALID_LAYER_KINDS = frozenset({"quake", "disaster", "conflict"})
-NEARBY_RADIUS_KM = 500.0
 QUAKE_ALERT_INTERVAL_SECS = 300.0
 QUAKE_ALERT_MIN_MAG = 4.5
+
+
+def _enrich_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for ev in events:
+        enrich_event_country(ev)
+    return events
 
 
 class WorldIntelService:
@@ -192,12 +203,12 @@ class WorldIntelService:
             try:
                 events = await self.usgs.fetch(client, request_fn=self._make_request_fn("usgs"))
                 self._usgs_consecutive_failures = 0
-                return [ev.to_dict() for ev in events], "usgs"
+                return _enrich_events([ev.to_dict() for ev in events]), "usgs"
             except Exception:
                 self._usgs_consecutive_failures += 1
                 if self._usgs_consecutive_failures >= 2:
                     events = await self.emsc.fetch(client, request_fn=self._make_request_fn("emsc"))
-                    return [ev.to_dict() for ev in events], "emsc"
+                    return _enrich_events([ev.to_dict() for ev in events]), "emsc"
                 raise
 
         return await self._fetch_cached(
@@ -215,7 +226,7 @@ class WorldIntelService:
             events = await self.gdacs.fetch(
                 self._get_client(), request_fn=self._make_request_fn("gdacs")
             )
-            return [ev.to_dict() for ev in events], "gdacs"
+            return _enrich_events([ev.to_dict() for ev in events]), "gdacs"
 
         return await self._fetch_cached(
             cache_key="layer_disasters",
@@ -233,7 +244,7 @@ class WorldIntelService:
 
         async def _do_fetch() -> tuple[list[dict[str, Any]], str]:
             events = await src.fetch(self._get_client(), request_fn=self._make_request_fn(src.name))
-            return [ev.to_dict() if isinstance(ev, Event) else ev for ev in events], src.name
+            return _enrich_events([ev.to_dict() if isinstance(ev, Event) else ev for ev in events]), src.name
 
         return await self._fetch_cached(
             cache_key="layer_conflicts",
@@ -350,10 +361,10 @@ class WorldIntelService:
             raise ValueError(f"Invalid ISO2 country code: {iso2!r}")
 
         meta = get_country(code) or {}
-        name_es = str(meta.get("name_es") or code)
+        geo_meta = get_country_meta(code) or {}
+        name_es = str(meta.get("name_es") or geo_meta.get("name_es") or code)
         currency = meta.get("currency")
-        c_lat = meta.get("lat")
-        c_lon = meta.get("lon")
+        tz_override = meta.get("tz") or geo_meta.get("tz") or None
 
         raw_results = await asyncio.gather(
             self.get_country_news(code, lang=lang, native=native),
@@ -409,12 +420,9 @@ class WorldIntelService:
                 continue
             ev_lat, ev_lon = ev.get("lat"), ev.get("lon")
             if (
-                c_lat is not None
-                and c_lon is not None
-                and isinstance(ev_lat, (int, float))
+                isinstance(ev_lat, (int, float))
                 and isinstance(ev_lon, (int, float))
-                and haversine_km(float(c_lat), float(c_lon), float(ev_lat), float(ev_lon))
-                <= NEARBY_RADIUS_KM
+                and is_near_country(code, float(ev_lat), float(ev_lon), NEARBY_BORDER_KM)
             ):
                 nearby.append(ev)
         nearby.sort(key=lambda e: e.get("time", ""), reverse=True)
@@ -429,7 +437,7 @@ class WorldIntelService:
         return CountryBrief(
             iso2=code,
             name_es=name_es,
-            local_time=get_local_time(code),
+            local_time=get_local_time(code, tz_override=tz_override),
             news=news_list[:8],
             economy=econ_data,
             fx=fx_info,

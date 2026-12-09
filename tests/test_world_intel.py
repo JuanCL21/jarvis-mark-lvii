@@ -523,4 +523,80 @@ def test_g2_1_country_brief_does_not_wait_for_layers_and_sets_events_pending(tmp
     assert r2.json()["events_pending"] is False
 
 
+def test_g3_1_geo_assignment_proximity_and_speed(tmp_path):
+    """G3.1: real TopoJSON geometry assignment, <=300km border proximity, and <50ms for 500 events."""
+    import random
+    import time
+    from core.world_intel.geo import (
+        assign_country,
+        distance_to_border_km,
+        enrich_event_country,
+        is_near_country,
+        load_geo_index,
+    )
+
+    # Warm-up load once (cached)
+    idx = load_geo_index()
+    assert "CO" in idx.by_iso2
+    assert "PA" in idx.by_iso2
+
+    # 1) Point inside Bogotá -> CO
+    assert assign_country(4.711, -74.072) == "CO"
+    assert distance_to_border_km("CO", 4.711, -74.072) == 0.0
+
+    # 2) Sea point ~100 km off Colombian Caribbean coast (north of Cartagena/Barranquilla)
+    sea_lat, sea_lon = 11.7, -75.5
+    assert assign_country(sea_lat, sea_lon) is None
+    d_sea_co = distance_to_border_km("CO", sea_lat, sea_lon)
+    assert 40.0 <= d_sea_co <= 180.0
+    assert is_near_country("CO", sea_lat, sea_lon, 300.0) is True
+    assert is_near_country("JP", sea_lat, sea_lon, 300.0) is False
+
+    # 3) Earthquake on Panama-Colombia border (Darién) -> nearby to BOTH PA and CO
+    border_lat, border_lon = 8.0, -77.3
+    assert is_near_country("CO", border_lat, border_lon, 300.0) is True
+    assert is_near_country("PA", border_lat, border_lon, 300.0) is True
+
+    # Verify dubious source ISO2 is corrected by geometry
+    dubious_ev = {"id": "t:1", "lat": 4.711, "lon": -74.072, "country_iso2": "JP"}
+    assert enrich_event_country(dubious_ev) == "CO"
+    assert dubious_ev["country_iso2"] == "CO"
+
+    # Verify get_country_brief includes the Darién border quake for BOTH PA and CO
+    async def _run_brief():
+        async with _make_mock_client() as client:
+            svc = WorldIntelService(cache_dir=tmp_path, client=client, backoff_base=0.0)
+            border_ev = Event(
+                id="usgs:darien_test",
+                source="usgs",
+                kind="quake",
+                title="M 5.2 - Darien Border",
+                lat=border_lat,
+                lon=border_lon,
+                time="2026-12-09T01:00:00Z",
+                severity=0.53,
+                severity_text="M5.2",
+            ).to_dict()
+            enrich_event_country(border_ev)
+            svc.cache.set("layer_quakes", [border_ev], source="usgs")
+            svc.cache.set("layer_disasters", [], source="gdacs")
+            co_brief = await svc.get_country_brief("CO")
+            pa_brief = await svc.get_country_brief("PA")
+            assert any(e["id"] == "usgs:darien_test" for e in co_brief.events)
+            assert any(e["id"] == "usgs:darien_test" for e in pa_brief.events)
+            await svc.aclose()
+
+    asyncio.run(_run_brief())
+
+    # 4) Performance: assign 500 pseudo-random events in < 50 ms
+    rng = random.Random(42)
+    pts = [(rng.uniform(-60.0, 75.0), rng.uniform(-180.0, 180.0)) for _ in range(500)]
+    t0 = time.perf_counter()
+    assigned = [assign_country(la, lo) for la, lo in pts]
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert any(a is not None for a in assigned)
+    assert elapsed_ms < 50.0, f"500 assign_country calls took {elapsed_ms:.2f} ms (limit 50 ms)"
+
+
+
 

@@ -103,15 +103,18 @@ def name_to_iso2(name: str | None) -> str | None:
     return None
 
 
-def get_local_time(iso2: str, now_utc: datetime | None = None) -> str:
+def get_local_time(
+    iso2: str, now_utc: datetime | None = None, *, tz_override: str | None = None
+) -> str:
     """Return local HH:MM string for a country, using ZoneInfo with solar fallback."""
     now = now_utc or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     meta = get_country(iso2)
-    if meta and meta.get("tz"):
+    tz_name = tz_override or (meta.get("tz") if meta else None)
+    if tz_name:
         try:
-            return now.astimezone(ZoneInfo(meta["tz"])).strftime("%H:%M")
+            return now.astimezone(ZoneInfo(tz_name)).strftime("%H:%M")
         except Exception:
             pass
     lon = float(meta["lon"]) if (meta and meta.get("lon") is not None) else 0.0
