@@ -336,22 +336,39 @@ def send_message(
             to=receiver, platform=platform,
         )
 
-    preview = message_text[:50] + ("…" if len(message_text) > 50 else "")
-    print(f"[SendMessage] 📨 {platform} → {receiver}: {preview}")
-    if player:
-        player.write_log(f"[msg] {platform} → {receiver}")   # the message itself IS the news
+    from core import confirm
 
-    threading.Thread(
-        target=_send_and_report,
-        args=(player, platform, receiver, message_text),
-        daemon=True, name="send-message",
-    ).start()
+    def _start_send() -> str:
+        preview = message_text[:50] + ("…" if len(message_text) > 50 else "")
+        print(f"[SendMessage] 📨 {platform} → {receiver}: {preview}")
+        if player:
+            player.write_log(f"[msg] {platform} → {receiver}")   # the message itself IS the news
 
-    # Sending opens an application, searches for a person and types — several
-    # seconds during which the old code held the whole conversation still. The
-    # answer goes out now and the result follows, which is the shape
-    # whatsapp_call.py settled on for the same reason.
-    return outcome.started("send_message", platform=platform, to=receiver)
+        threading.Thread(
+            target=_send_and_report,
+            args=(player, platform, receiver, message_text),
+            daemon=True, name="send-message",
+        ).start()
+
+        # Sending opens an application, searches for a person and types — several
+        # seconds during which the old code held the whole conversation still. The
+        # answer goes out now and the result follows, which is the shape
+        # whatsapp_call.py settled on for the same reason.
+        return outcome.started("send_message", platform=platform, to=receiver)
+
+    if confirm.is_required("send_message"):
+        return confirm.request(
+            key="send_message",
+            title=f"Enviar mensaje por {platform}",
+            detail=(
+                f"Plataforma: {platform} | Destinatario: {receiver} | "
+                f"Texto exacto: «{message_text}». "
+                f"Se enviará a un contacto externo y no se puede deshacer."
+            ),
+            run=_start_send,
+        )
+
+    return _start_send()
 
 
 def _send_and_report(player, platform: str, receiver: str,

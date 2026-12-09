@@ -946,7 +946,19 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
 
     results = []
 
-    if action == "schedule":        return _schedule_daily_update(hour=hour, minute=minute)
+    if action == "schedule":
+        from core import confirm
+        if confirm.is_required("game_updater.schedule"):
+            return confirm.request(
+                key="game_updater.schedule",
+                title="Programar actualización diaria de juegos",
+                detail=(
+                    f"Creará una tarea programada en el sistema operativo para actualizar "
+                    f"juegos de {platform} todos los días a las {hour:02d}:{minute:02d}."
+                ),
+                run=lambda: _schedule_daily_update(hour=hour, minute=minute),
+            )
+        return _schedule_daily_update(hour=hour, minute=minute)
     if action == "cancel_schedule": return _cancel_scheduled_update()
     if action == "schedule_status": return _get_schedule_status()
 
@@ -987,67 +999,85 @@ def game_updater(parameters: dict, player=None, speak=None) -> str:
         return " ".join(results)
 
     if action in ("install", "update"):
-        if platform in ("steam", "both"):
-            steam_path = _find_steam_path()
-            if not steam_path:
-                results.append("Steam: Not installed.")
-            else:
-                if game_name:
-                    installed  = _get_steam_games(steam_path)
-                    name_lower = game_name.lower()
-                    is_installed = any(
-                        name_lower in g["name"].lower() for g in installed
-                    )
-                    if not is_installed:
-                        msg = _install_steam_game(
-                            steam_path, game_name=game_name, app_id=app_id
-                        )
-                        if shutdown:
-                            threading.Thread(
-                                target=_watch_and_shutdown,
-                                kwargs={"steam_path": steam_path, "speak": speak},
-                                daemon=True
-                            ).start()
-                            msg += " Auto-shutdown enabled."
-                        if player: player.write_log(f"[GameUpdater] {msg[:100]}")
-                        if speak:  speak(msg)
-                        return msg
-                    else:
-                        results.append(
-                            f"Steam: {_update_steam_games(steam_path, game_name=game_name)}"
-                        )
+        def _run_update_install() -> str:
+            nonlocal results
+            results = []
+            if platform in ("steam", "both"):
+                steam_path = _find_steam_path()
+                if not steam_path:
+                    results.append("Steam: Not installed.")
                 else:
-                    if action == "install":
-                        results.append("Steam: Please specify a game name to install.")
+                    if game_name:
+                        installed  = _get_steam_games(steam_path)
+                        name_lower = game_name.lower()
+                        is_installed = any(
+                            name_lower in g["name"].lower() for g in installed
+                        )
+                        if not is_installed:
+                            msg = _install_steam_game(
+                                steam_path, game_name=game_name, app_id=app_id
+                            )
+                            if shutdown:
+                                threading.Thread(
+                                    target=_watch_and_shutdown,
+                                    kwargs={"steam_path": steam_path, "speak": speak},
+                                    daemon=True
+                                ).start()
+                                msg += " Auto-shutdown enabled."
+                            if player: player.write_log(f"[GameUpdater] {msg[:100]}")
+                            if speak:  speak(msg)
+                            return msg
+                        else:
+                            results.append(
+                                f"Steam: {_update_steam_games(steam_path, game_name=game_name)}"
+                            )
                     else:
-                        results.append(f"Steam: {_update_steam_games(steam_path)}")
+                        if action == "install":
+                            results.append("Steam: Please specify a game name to install.")
+                        else:
+                            results.append(f"Steam: {_update_steam_games(steam_path)}")
 
-                if shutdown:
-                    threading.Thread(
-                        target=_watch_and_shutdown,
-                        kwargs={"steam_path": steam_path, "speak": speak},
-                        daemon=True
-                    ).start()
-                    results.append("Auto-shutdown enabled.")
+                    if shutdown:
+                        threading.Thread(
+                            target=_watch_and_shutdown,
+                            kwargs={"steam_path": steam_path, "speak": speak},
+                            daemon=True
+                        ).start()
+                        results.append("Auto-shutdown enabled.")
 
-        if platform in ("epic", "both"):
-            if is_linux():
-                results.append(
-                    "Epic: Not natively supported on Linux. Use Heroic Launcher."
-                )
-            else:
-                epic_exe = _find_epic_exe()
-                if epic_exe:
+            if platform in ("epic", "both"):
+                if is_linux():
                     results.append(
-                        f"Epic: {_update_epic_games(epic_exe, game_name=game_name)}"
+                        "Epic: Not natively supported on Linux. Use Heroic Launcher."
                     )
                 else:
-                    results.append("Epic: Not installed.")
+                    epic_exe = _find_epic_exe()
+                    if epic_exe:
+                        results.append(
+                            f"Epic: {_update_epic_games(epic_exe, game_name=game_name)}"
+                        )
+                    else:
+                        results.append("Epic: Not installed.")
 
-        output = " | ".join(results) or "Nothing to do."
-        if player: player.write_log(f"[GameUpdater] {output[:100]}")
-        if speak:  speak(output)
-        return output
+            output = " | ".join(results) or "Nothing to do."
+            if player: player.write_log(f"[GameUpdater] {output[:100]}")
+            if speak:  speak(output)
+            return output
+
+        if shutdown:
+            from core import confirm
+            if confirm.is_required("game_updater.shutdown_when_done"):
+                target_lbl = game_name or f"juegos de {platform}"
+                return confirm.request(
+                    key="game_updater.shutdown_when_done",
+                    title="Apagar PC al terminar descarga de juegos",
+                    detail=(
+                        f"Iniciará '{action}' para {target_lbl} ({platform}) y apagará "
+                        f"automáticamente el equipo al completar la descarga (puede perder trabajo sin guardar)."
+                    ),
+                    run=_run_update_install,
+                )
+        return _run_update_install()
 
     return f"Unknown action: '{action}'."
 

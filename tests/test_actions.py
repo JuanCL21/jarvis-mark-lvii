@@ -76,8 +76,20 @@ def test_action_browser_control_open_url_mocked(registry):
 def test_action_code_helper_run_python_in_tmp(registry, tmp_path):
     script = tmp_path / "hello.py"
     script.write_text("print('jarvis_ok')\n", encoding="utf-8")
-    res = registry.run("code_helper", {"action": "run", "file_path": str(script)}, {})
-    assert isinstance(res, str) and ("jarvis_ok" in res or "ok" in res.lower() or "exit" in res.lower())
+    # Without UI bound, code_helper.run fails closed with outcome.ask
+    confirm.bind(None, None, None)
+    res_headless = registry.run("code_helper", {"action": "run", "file_path": str(script)}, {})
+    assert "status=ask" in res_headless
+    # With UI bound, requests human confirmation
+    shown = []
+    confirm.bind(show=lambda t, d: shown.append((t, d)), hide=lambda: None, log=lambda _m: None)
+    try:
+        res = registry.run("code_helper", {"action": "run", "file_path": str(script)}, {})
+        assert "CONFIRMATION_PENDING" in res
+        assert len(shown) == 1 and "hello.py" in shown[0][1]
+    finally:
+        confirm.resolve(False)
+        confirm.bind(None, None, None)
 
 
 # 4. computer_control

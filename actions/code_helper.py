@@ -583,9 +583,43 @@ def code_helper(
         return _explain_action(file_path, code, player)
 
     elif action == "run":
+        from core import confirm
+        if confirm.is_required("code_helper.run"):
+            if not file_path:
+                return "No file path provided to run."
+            p_obj = Path(file_path)
+            if not p_obj.exists():
+                return f"File not found: {file_path}"
+            title = "Ejecutar código"
+            detail = (
+                f"Ejecutará '{p_obj.name}' en {p_obj.resolve().parent} "
+                f"(timeout {timeout}s). Puede leer o modificar archivos locales y usar la red."
+            )
+            return confirm.request(
+                key="code_helper.run",
+                title=title,
+                detail=detail,
+                run=lambda: _run_action(file_path, args, timeout, player),
+            )
         return _run_action(file_path, args, timeout, player)
 
     elif action == "build":
+        from core import confirm
+        if confirm.is_required("code_helper.build"):
+            if not description:
+                return "No description provided for build."
+            target_desc = output_path or str(Path.home() / "JarvisProjects")
+            title = "Construir y ejecutar código"
+            detail = (
+                f"Generará y ejecutará código {language} en {target_desc} "
+                f"(hasta {MAX_BUILD_ATTEMPTS} ejecuciones automáticas). Puede crear o modificar archivos."
+            )
+            return confirm.request(
+                key="code_helper.build",
+                title=title,
+                detail=detail,
+                run=lambda: _build(description, language, output_path, args, timeout, speak, player),
+            )
         return _build(description, language, output_path, args, timeout, speak, player)
 
     elif action == "optimize":

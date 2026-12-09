@@ -573,12 +573,46 @@ def _build_project(
         return msg
 
     if dependencies:
-        _update("installing")
-        log(f"Installing {', '.join(dependencies)}...")
-        install_result = _install_dependencies(dependencies, project_dir)
-        log(install_result)
+        from core import confirm
+        allowed_install = True
+        if confirm.is_required("dev_agent.build.install"):
+            ok_i, reason_i = confirm.request_and_wait(
+                key="dev_agent.build.install",
+                title="Instalar paquetes del proyecto",
+                detail=(
+                    f"Instalará los paquetes ({', '.join(dependencies)}) dentro de "
+                    f"{project_dir}. Descargará dependencias externas desde PyPI."
+                ),
+            )
+            if not ok_i:
+                allowed_install = False
+                log(f"Instalación omitida (no confirmada): {reason_i}")
+        if allowed_install:
+            _update("installing")
+            log(f"Installing {', '.join(dependencies)}...")
+            install_result = _install_dependencies(dependencies, project_dir)
+            log(install_result)
 
     _open_vscode(project_dir)
+
+    from core import confirm as _confirm
+    if _confirm.is_required("dev_agent.build.run"):
+        ok_r, reason_r = _confirm.request_and_wait(
+            key="dev_agent.build.run",
+            title="Ejecutar proyecto generado",
+            detail=(
+                f"Ejecutará '{run_command}' en {project_dir} (timeout {timeout}s). "
+                f"Correrá código recién generado por el agente."
+            ),
+        )
+        if not ok_r:
+            msg = (
+                f"Proyecto '{proj_name}' guardado en {project_dir}, "
+                f"pero su ejecución fue bloqueada sin confirmación humana: {reason_r}"
+            )
+            log(msg)
+            if speak: speak(msg)
+            return msg
 
     last_output   = ""
     auto_installs = 0  
@@ -603,12 +637,23 @@ def _build_project(
 
         error_type = _classify_error(last_output)
         if error_type == "dependency_error" and auto_installs < 3:
-            installed = _try_auto_install(last_output, project_dir)
-            if installed:
-                auto_installs += 1
-                log("Missing dependency installed, retrying...")
-                time.sleep(1)
-                continue
+            allow_auto = True
+            if _confirm.is_required("dev_agent.build.install"):
+                allow_auto, _ = _confirm.request_and_wait(
+                    key="dev_agent.build.install",
+                    title="Instalar dependencia faltante",
+                    detail=(
+                        f"El proyecto en {project_dir} falló por un módulo faltante. "
+                        f"Instalará el paquete detectado en el entorno del proyecto."
+                    ),
+                )
+            if allow_auto:
+                installed = _try_auto_install(last_output, project_dir)
+                if installed:
+                    auto_installs += 1
+                    log("Missing dependency installed, retrying...")
+                    time.sleep(1)
+                    continue
 
         log(f"Fixing errors (type: {error_type})...")
         try:

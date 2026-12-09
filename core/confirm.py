@@ -40,6 +40,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from core import outcome
+
 # A pending confirmation is abandoned after this long. Chosen to outlast a
 # normal "hang on, let me look at the screen" pause without leaving a live
 # shutdown button sitting on the HUD for the rest of the day.
@@ -48,11 +50,12 @@ TIMEOUT_SECONDS = 90.0
 
 @dataclass
 class _Pending:
-    key:     str
-    title:   str
-    detail:  str
-    run:     Callable[[], str]
-    at:      float
+    key:       str
+    title:     str
+    detail:    str
+    run:       Callable[[], str]
+    at:        float
+    on_cancel: Optional[Callable[[], None]] = None
 
 
 _pending: Optional[_Pending] = None
@@ -79,7 +82,17 @@ def _log(msg: str) -> None:
             pass
 
 
-def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
+def is_required(action_key: str) -> bool:
+    """Whether *action_key* requires human confirmation per config_manager (fails closed)."""
+    try:
+        from memory.config_manager import requires_confirmation
+        return bool(requires_confirmation(action_key))
+    except Exception:
+        return True
+
+
+def request(key: str, title: str, detail: str, run: Callable[[], str],
+            on_cancel: Optional[Callable[[], None]] = None) -> str:
     """Park an irreversible action behind the on-screen gate.
 
     Returns the sentence the tool should hand back to the model — phrased as an
@@ -88,28 +101,79 @@ def request(key: str, title: str, detail: str, run: Callable[[], str]) -> str:
     global _pending
 
     if _show_cb is None:
-        # No interface bound (headless, or a very early call). Refuse rather
-        # than silently performing something irreversible.
-        return (f"I cannot confirm '{title}' right now because the interface is "
-                f"not available, so I have not done it.")
+        # No interface bound (headless, background task, or very early call).
+        # Fail closed and return outcome.ask so the caller never executes silently.
+        return outcome.ask(
+            key,
+            f"No hay interfaz disponible para confirmar '{title}'. "
+            f"Se requiere confirmación manual en pantalla antes de ejecutarlo.",
+        )
 
     with _lock:
         _pending = _Pending(key=key, title=title, detail=detail,
-                            run=run, at=time.monotonic())
+                            run=run, at=time.monotonic(), on_cancel=on_cancel)
 
     try:
         _show_cb(title, detail)
     except Exception as e:
         with _lock:
             _pending = None
-        return f"Could not ask for confirmation: {e}. Nothing was done."
+        return outcome.ask(key, f"No se pudo mostrar la confirmación para '{title}': {e}.")
 
-    _log(f"SYS: Awaiting confirmation — {title}")
+    _log(f"SYS: Esperando confirmación — {title}")
     return (
-        f"[CONFIRMATION_PENDING] I have put a confirmation on screen for: {title}. "
-        f"Say ONE short sentence in the user's own language telling them you need "
-        f"them to confirm it on the HUD before you do it. Do not claim it is done."
+        f"[CONFIRMATION_PENDING] Se mostró una confirmación en pantalla para: {title}. "
+        f"Di UNA frase corta en el idioma del usuario pidiendo que confirme en el HUD "
+        f"antes de ejecutarlo. No afirmes que ya se hizo."
     )
+
+
+def request_and_wait(key: str, title: str, detail: str,
+                     timeout: float = TIMEOUT_SECONDS) -> tuple[bool, str]:
+    """Show the on-screen confirmation banner and block a background worker until resolved.
+
+    Fails closed with ``(False, outcome.ask(...))`` when no UI is bound, cancelled,
+    or expired. Must NEVER be called on the Qt main thread.
+    """
+    if _show_cb is None:
+        return False, outcome.ask(
+            key,
+            f"No hay interfaz disponible para confirmar '{title}'. "
+            f"Se requiere confirmación manual en pantalla antes de ejecutarlo.",
+        )
+
+    done = threading.Event()
+    decision = {"accepted": False}
+
+    def _on_accept() -> str:
+        decision["accepted"] = True
+        done.set()
+        return "Confirmado."
+
+    def _on_cancel() -> None:
+        decision["accepted"] = False
+        done.set()
+
+    msg = request(key, title, detail, run=_on_accept, on_cancel=_on_cancel)
+    if "[CONFIRMATION_PENDING]" not in msg:
+        return False, msg
+
+    waited = done.wait(timeout=max(1.0, float(timeout)))
+    if not waited:
+        with _lock:
+            global _pending
+            if _pending is not None and _pending.key == key:
+                _pending = None
+        if _hide_cb:
+            try:
+                _hide_cb()
+            except Exception:
+                pass
+        return False, outcome.ask(key, f"La confirmación para '{title}' expiró sin respuesta.")
+
+    if not decision["accepted"]:
+        return False, outcome.ask(key, f"El usuario canceló '{title}'.")
+    return True, "Confirmado."
 
 
 def resolve(accepted: bool) -> None:
@@ -134,10 +198,20 @@ def resolve(accepted: bool) -> None:
 
     if time.monotonic() - p.at > TIMEOUT_SECONDS:
         _log(f"SYS: Confirmation expired — {p.title}")
+        if p.on_cancel:
+            try:
+                p.on_cancel()
+            except Exception:
+                pass
         return
 
     if not accepted:
         _log(f"SYS: Cancelled — {p.title}")
+        if p.on_cancel:
+            try:
+                p.on_cancel()
+            except Exception:
+                pass
         return
 
     def _worker():

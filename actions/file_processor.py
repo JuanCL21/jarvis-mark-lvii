@@ -18,6 +18,7 @@ Supported types:
 
 import os
 import re
+import sys
 import json
 import shutil
 import subprocess
@@ -464,17 +465,32 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
 
     if action == "run":
         if ext == "py":
-            try:
-                result = subprocess.run(
-                    ["python", str(path)],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+            from core import confirm
+
+            def _do_run() -> str:
+                try:
+                    result = subprocess.run(
+                        [sys.executable, str(path)],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+                    )
+                    out = result.stdout or result.stderr
+                    return f"Output:\n{out[:2000]}" if out else "No output."
+                except subprocess.TimeoutExpired:
+                    return "Execution timed out (30s)."
+                except Exception as e:
+                    return f"Run failed: {e}"
+
+            if confirm.is_required("file_processor.run"):
+                return confirm.request(
+                    key="file_processor.run",
+                    title="Ejecutar script Python",
+                    detail=(
+                        f"Ejecutará '{path.name}' ubicado en {path.parent} con Python "
+                        f"(límite 30 s). Puede leer o modificar archivos del sistema."
+                    ),
+                    run=_do_run,
                 )
-                out = result.stdout or result.stderr
-                return f"Output:\n{out[:2000]}" if out else "No output."
-            except subprocess.TimeoutExpired:
-                return "Execution timed out (30s)."
-            except Exception as e:
-                return f"Run failed: {e}"
+            return _do_run()
         return f"Direct execution not supported for .{ext} files."
 
     if action == "info":
@@ -737,13 +753,28 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
             return f"List failed: {e}"
 
     if action == "extract":
+        from core import confirm
         dest = Path(params.get("destination", str(path.parent / path.stem)))
-        dest.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.unpack_archive(path, dest)
-            return f"Extracted to: {dest}"
-        except Exception as e:
-            return f"Extract failed: {e}"
+
+        def _do_extract() -> str:
+            dest.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.unpack_archive(path, dest)
+                return f"Extracted to: {dest}"
+            except Exception as e:
+                return f"Extract failed: {e}"
+
+        if confirm.is_required("file_processor.extract"):
+            return confirm.request(
+                key="file_processor.extract",
+                title="Extraer archivo comprimido",
+                detail=(
+                    f"Extraerá '{path.name}' dentro de {dest}. "
+                    f"Creará o sobrescribirá archivos en esa carpeta."
+                ),
+                run=_do_extract,
+            )
+        return _do_extract()
 
     return f"Unknown archive action: '{action}'. Try: list, extract"
 
@@ -837,6 +868,11 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
 
     try:
         result = handler(path, action, params, speak)
+        if result and (
+            "[CONFIRMATION_PENDING]" in result
+            or result.startswith(f"status={outcome.ASK} ")
+        ):
+            return result
         # A document's contents are not the user speaking. A PDF, a spreadsheet
         # or a text file can carry anything its author put there, including a
         # sentence addressed to whatever reads it — so what comes out of one

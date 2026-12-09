@@ -817,3 +817,52 @@ def save_providers(mode: str = None, pipeline: dict = None, creds: dict = None,
 
     data["providers"] = block
     _write_config(data)
+
+
+# ── Confirmation gate configuration (A1.2) ───────────────────────────────────
+
+DEFAULT_CONFIRM_ACTIONS: tuple[str, ...] = (
+    "computer_settings.shutdown",
+    "computer_settings.restart",
+    "computer_settings.toggle_wifi",
+    "code_helper.run",
+    "code_helper.build",
+    "file_processor.run",
+    "file_processor.extract",
+    "dev_agent.build.install",
+    "dev_agent.build.run",
+    "game_updater.shutdown_when_done",
+    "game_updater.schedule",
+    "send_message",
+)
+
+
+def get_confirm_actions() -> list[str]:
+    """Return the configured list of action keys that require human confirmation."""
+    raw = load_api_keys().get("confirm_actions")
+    if isinstance(raw, list):
+        return [str(item).strip().lower() for item in raw if str(item).strip()]
+    return list(DEFAULT_CONFIRM_ACTIONS)
+
+
+def save_confirm_actions(actions: list[str]) -> None:
+    """Persist the list of action keys that require human confirmation."""
+    cleaned = [str(item).strip().lower() for item in (actions or []) if str(item).strip()]
+    _patch_config(confirm_actions=cleaned)
+
+
+def requires_confirmation(action_key: str) -> bool:
+    """True if *action_key* (or its top-level tool prefix) requires UI confirmation."""
+    key = (action_key or "").strip().lower()
+    if not key:
+        return False
+    configured = set(get_confirm_actions())
+    if key in configured:
+        return True
+    parts = key.split(".")
+    while len(parts) > 1:
+        parts.pop()
+        if ".".join(parts) in configured:
+            return True
+    return False
+
