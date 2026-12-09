@@ -744,6 +744,7 @@ def _is_windows_admin() -> bool:
     if _OS != "Windows":
         return False
     try:
+        import ctypes
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
@@ -1173,9 +1174,13 @@ def computer_settings(
                         player.write_log(f"SYS: {log_msg}")
                     except Exception:
                         pass
-                if callable(speak) and voice_prompt:
+                say_fn = (
+                    getattr(player, "request_say", None)
+                    or getattr(player, "speak", None)
+                ) if player is not None else None
+                if callable(say_fn) and voice_prompt:
                     try:
-                        speak(voice_prompt)
+                        say_fn(voice_prompt)
                     except Exception:
                         pass
             return _notify
