@@ -106,3 +106,4 @@ a small built-in fallback — instead of crashing.
 - Settings and keys live in `config/api_keys.json` through
   `memory/config_manager.py`; never write that file directly.
 - Keep to the libraries already in `requirements.txt`.
+- **Capacidad dormida (no borrar):** `core/screenview.py` y `core/screenact.py` se conservan deliberadamente como capacidad dormida de visión/acción en pantalla para fases futuras; `core/cloud.py` se conserva para despliegues VPS futuros.
