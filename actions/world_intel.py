@@ -552,6 +552,13 @@ def _handle_alert_add(parameters: dict[str, Any], player: Any) -> str:
             if isinstance(home_obj, dict):
                 h_lat = home_obj.get("lat")
                 h_lon = home_obj.get("lon")
+            elif isinstance(home_obj, str) and "," in home_obj:
+                parts = [p.strip() for p in home_obj.split(",", 1)]
+                try:
+                    h_lat = float(parts[0])
+                    h_lon = float(parts[1])
+                except ValueError:
+                    h_lat = h_lon = None
         if h_lat is not None and h_lon is not None:
             raw_rule["near_home_km"] = parameters.get("near_home_km")
             raw_rule["home"] = {"lat": h_lat, "lon": h_lon}
@@ -661,70 +668,40 @@ def world_intel_action(
 
 TOOL = {
     "name": "world_intel",
+    "tier": "extra",
+    "brief": "World news, economy, quakes, disasters, 3D globe focus, and automatic alerts.",
     "description": (
-        "Query world intelligence (country_brief, quakes, disasters, topic, economy), "
-        "focus/open the 3D globe (show), or manage automatic quake/disaster alerts "
-        "(alert_add, alert_list, alert_remove)."
+        "Query world news, economy, quakes, disasters, focus/open the 3D globe, "
+        "or manage standing quake/disaster alerts."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "country_brief | quakes | disasters | topic | economy | show | alert_add | alert_list | alert_remove",
+                "enum": [
+                    "country_brief",
+                    "quakes",
+                    "disasters",
+                    "topic",
+                    "economy",
+                    "show",
+                    "alert_add",
+                    "alert_list",
+                    "alert_remove",
+                ],
             },
-            "country": {
-                "type": "STRING",
-                "description": "Country name (any language) or ISO2 code",
-            },
-            "query": {
-                "type": "STRING",
-                "description": "News topic query (action=topic)",
-            },
-            "min_mag": {
-                "type": "NUMBER",
-                "description": "Minimum quake magnitude (default 4.5; alert_add default 5.0)",
-            },
-            "hours": {
-                "type": "INTEGER",
-                "description": "Lookback hours for quakes (default 24)",
-            },
-            "kind": {
-                "type": "STRING",
-                "description": "quake | disaster (action=alert_add)",
-            },
-            "min_level": {
-                "type": "STRING",
-                "description": "orange | red for disaster alerts (action=alert_add)",
-            },
-            "countries": {
-                "type": "STRING",
-                "description": "Comma-separated countries or ISO2 codes for alert_add",
-            },
-            "near_home_km": {
-                "type": "NUMBER",
-                "description": "Alert radius in km around home (action=alert_add)",
-            },
-            "home_lat": {
-                "type": "NUMBER",
-                "description": "Home latitude for near_home_km",
-            },
-            "home_lon": {
-                "type": "NUMBER",
-                "description": "Home longitude for near_home_km",
-            },
-            "deliver": {
-                "type": "STRING",
-                "description": "voice | notify | both (action=alert_add, default both)",
-            },
-            "override_quiet_hours": {
-                "type": "BOOLEAN",
-                "description": "Alert even during quiet hours (action=alert_add, default false)",
-            },
-            "alert_id": {
-                "type": "STRING",
-                "description": "Alert rule ID (action=alert_remove)",
-            },
+            "country": {"type": "STRING", "description": "Country name/ISO2 (CSV for alert_add)"},
+            "query": {"type": "STRING", "description": "Topic query"},
+            "min_mag": {"type": "NUMBER", "description": "Min magnitude (4.5/5.0)"},
+            "hours": {"type": "INTEGER", "description": "Lookback hours (24)"},
+            "kind": {"type": "STRING", "enum": ["quake", "disaster"]},
+            "min_level": {"type": "STRING", "enum": ["orange", "red"]},
+            "near_home_km": {"type": "NUMBER", "description": "Radius km from home"},
+            "home": {"type": "STRING", "description": "lat,lon"},
+            "deliver": {"type": "STRING", "enum": ["voice", "notify", "both"]},
+            "override_quiet_hours": {"type": "BOOLEAN"},
+            "alert_id": {"type": "STRING", "description": "ID to remove"},
         },
         "required": ["action"],
     },

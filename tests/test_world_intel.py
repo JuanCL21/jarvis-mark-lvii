@@ -965,6 +965,34 @@ def test_g4_1_single_owner_stress_3_loops_60_concurrent_requests(tmp_path):
     assert not svc.is_owner_running
 
 
+def test_g4_2_world_intel_tool_compact_budget_and_home_string(tmp_path):
+    """G4.2: world_intel TOOL declaration <= 300 tokens after strip_meta, has tier/brief, parses 'home'."""
+    from core.action_loader import discover_actions, strip_meta
+
+    reg = discover_actions(Path("actions"))
+    raw_decls = [d for d in reg.get_tool_declarations() if d["name"] == "world_intel"]
+    assert len(raw_decls) == 1
+    assert raw_decls[0].get("tier") in ("core", "extra")
+    assert raw_decls[0].get("brief")
+
+    stripped = strip_meta(raw_decls)[0]
+    assert "tier" not in stripped and "brief" not in stripped
+    compact_chars = len(json.dumps(stripped, ensure_ascii=False, separators=(",", ":")))
+    std_chars = len(json.dumps(stripped, ensure_ascii=False))
+    assert compact_chars / 4.0 <= 300.0, f"Compact tokens too high: {compact_chars / 4.0:.1f}"
+    assert std_chars / 4.0 <= 300.0, f"Standard tokens too high: {std_chars / 4.0:.1f}"
+
+    props = stripped["parameters"]["properties"]
+    assert "home" in props
+    assert "home_lat" not in props and "home_lon" not in props
+    assert "countries" not in props
+    assert "enum" in props["action"]
+    assert "enum" in props["kind"]
+    assert "enum" in props["min_level"]
+    assert "enum" in props["deliver"]
+
+
+
 
 
 
