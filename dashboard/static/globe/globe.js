@@ -491,6 +491,17 @@ export function destroyGlobe() {
   if (s.ageInterval) clearInterval(s.ageInterval);
   if (s.quakeRefreshTimer) clearInterval(s.quakeRefreshTimer);
   if (s.disasterRefreshTimer) clearInterval(s.disasterRefreshTimer);
+  if (s.wsReconnectTimer) clearTimeout(s.wsReconnectTimer);
+  if (s.ws) {
+    try {
+      s.ws.onopen = null;
+      s.ws.onmessage = null;
+      s.ws.onclose = null;
+      s.ws.onerror = null;
+      s.ws.close();
+    } catch (_) {}
+    s.ws = null;
+  }
 
   window.removeEventListener('resize', s.onResize);
   document.removeEventListener('visibilitychange', s.onVisibility);
@@ -1603,6 +1614,80 @@ export function initGlobe() {
     },
   };
 
+  // Initial ?focus=ISO2 URL query + live WebSocket listener for JARVIS globe_focus
+  const _initialFocusParam = new URLSearchParams(window.location.search).get('focus');
+  s.pendingFocusIso2 = _initialFocusParam ? _initialFocusParam.trim().toUpperCase() : null;
+  s.ws = null;
+  s.wsReconnectTimer = 0;
+
+  function applyFocusCommand(iso2, lat, lon) {
+    if (iso2) {
+      const code = String(iso2).trim().toUpperCase();
+      const found = s.countries.find((x) => x.iso2 === code);
+      if (found) {
+        selectCountry(found);
+        return true;
+      }
+      // Countries still loading: defer until loadWorldData() resolves
+      s.pendingFocusIso2 = code;
+      return true;
+    }
+    if (typeof lat === 'number' && typeof lon === 'number') {
+      flyToLatLon(lat, lon, Math.min(camera.position.length(), 115.0));
+      return true;
+    }
+    return false;
+  }
+
+  function connectGlobeWs() {
+    if (_state !== s) return;
+    if (s.wsReconnectTimer) {
+      clearTimeout(s.wsReconnectTimer);
+      s.wsReconnectTimer = 0;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws?token=${encodeURIComponent(_authToken)}`;
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (_) {
+      return;
+    }
+    s.ws = ws;
+    ws.onopen = () => {
+      if (_state !== s || s.ws !== ws) return;
+      try {
+        ws.send(JSON.stringify({ type: 'globe_hello' }));
+      } catch (_) {}
+    };
+    ws.onmessage = (ev) => {
+      if (_state !== s) return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch (_) {
+        return;
+      }
+      if (!msg || msg.type !== 'globe_focus') return;
+      applyFocusCommand(msg.iso2 || null, msg.lat, msg.lon);
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'globe_focus_ack', iso2: msg.iso2 || null }));
+        }
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      if (_state !== s || s.ws !== ws) return;
+      s.ws = null;
+      if (!document.hidden) {
+        s.wsReconnectTimer = setTimeout(connectGlobeWs, 5000);
+      }
+    };
+    ws.onerror = () => {
+      // onclose handles cleanup/reconnect
+    };
+  }
+
   requestRender();
   statusEl.textContent = 'CARGANDO FRONTERAS…';
 
@@ -1615,6 +1700,12 @@ export function initGlobe() {
       scene.add(s.bordersLines);
       populateCountryList(countries);
       statusEl.textContent = `LISTO · ${countries.length} TERRITORIOS`;
+      if (s.pendingFocusIso2) {
+        const targetCode = s.pendingFocusIso2;
+        s.pendingFocusIso2 = null;
+        const found = countries.find((x) => x.iso2 === targetCode);
+        if (found) selectCountry(found);
+      }
       requestRender();
     })
     .catch((err) => {
@@ -1622,7 +1713,8 @@ export function initGlobe() {
       statusEl.textContent = `ERROR DE DATOS: ${err.message}`;
     });
 
-  // Initial single /api/world/layers fetch + periodic refresh timers
+  // Connect WS for JARVIS globe_focus signals + initial single /api/world/layers fetch
+  connectGlobeWs();
   fetchLayers(['quake', 'disaster']);
   startLayerTimers();
 }

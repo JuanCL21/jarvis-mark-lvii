@@ -217,6 +217,7 @@ class WorldIntelService:
         self.cache = WorldCache(cache_dir=cache_dir)
         self._external_client = client
         self._client: httpx.AsyncClient | None = client
+        self._client_loop: asyncio.AbstractEventLoop | None = None
         self._timeout = float(timeout_seconds)
         self._max_retries = int(max_retries)
         self._backoff_base = float(backoff_base)
@@ -239,12 +240,21 @@ class WorldIntelService:
         self._seen_alert_ids: set[str] = set()
 
     def _get_client(self) -> httpx.AsyncClient:
+        cur_loop = asyncio.get_running_loop()
+        if (
+            self._client is not None
+            and self._client is not self._external_client
+            and self._client_loop is not None
+            and self._client_loop is not cur_loop
+        ):
+            self._client = None
         if self._client is None:
             self._client = httpx.AsyncClient(
                 timeout=self._timeout,
                 follow_redirects=True,
                 headers=DEFAULT_HEADERS,
             )
+            self._client_loop = cur_loop
         return self._client
 
     def _source_sem(self, source_name: str) -> asyncio.Semaphore:

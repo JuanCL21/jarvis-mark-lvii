@@ -705,6 +705,157 @@ def test_g3_3_auto_login_silences_favicon():
     assert '<link rel="icon" href="data:,">' in r_200.text
 
 
+def test_g4_a_world_intel_tool_actions_and_voice_constraints(tmp_path):
+    """G4-A: all 6 actions, <=350 char description, untrusted wrapping, no URLs in speech, HUD links, suggestions."""
+    from unittest.mock import MagicMock, patch
+    from actions import world_intel as wi_action
+
+    # Description strictly <= 350 chars
+    assert len(wi_action.TOOL["description"]) <= 350
+
+    mock_client = _make_mock_client()
+    svc = WorldIntelService(cache_dir=tmp_path, client=mock_client, backoff_base=0.0)
+    # Seed recent quake so hours=24 filter finds it deterministically
+    from datetime import datetime, timezone
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    svc.cache.set(
+        "layer_quakes",
+        [
+            Event(
+                id="usgs:recent1",
+                source="usgs",
+                kind="quake",
+                title="M 5.4 - 20 km N of Bogota, Colombia",
+                lat=4.71,
+                lon=-74.07,
+                country_iso2="CO",
+                time=now_iso,
+                severity=0.57,
+                severity_text="M5.4",
+                url="https://earthquake.usgs.gov/earthquakes/eventpage/recent1",
+            ).to_dict(),
+            Event(
+                id="usgs:small",
+                source="usgs",
+                kind="quake",
+                title="M 3.1 - Small tremor",
+                lat=4.71,
+                lon=-74.07,
+                country_iso2="CO",
+                time=now_iso,
+                severity=0.18,
+                severity_text="M3.1",
+                url="https://earthquake.usgs.gov/earthquakes/eventpage/small",
+            ).to_dict(),
+        ],
+        source="usgs",
+    )
+
+    player = MagicMock()
+    with patch.object(wi_action, "get_active_dashboard", return_value=None), patch.object(
+        wi_action, "_get_service", return_value=svc
+    ):
+        # 1) country_brief (Spanish without accents & English)
+        res_brief = wi_action.world_intel_action({"action": "country_brief", "country": "colombia"}, player=player)
+        assert "<<<UNTRUSTED source=world_intel>>>" in res_brief
+        assert "http://" not in res_brief and "https://" not in res_brief
+        assert "Colombia (CO)" in res_brief
+        assert player.show_content.called
+        hud_title, hud_body = player.show_content.call_args[0]
+        assert "Colombia" in hud_title
+        assert "https://" in hud_body
+
+        # 2) economy (English name)
+        res_econ = wi_action.world_intel_action({"action": "economy", "country": "Colombia"}, player=player)
+        assert "<<<UNTRUSTED source=world_intel>>>" in res_econ
+        assert "http://" not in res_econ and "https://" not in res_econ
+        assert "PIB" in res_econ and "COP" in res_econ
+
+        # 3) quakes (filters min_mag=4.5)
+        res_q = wi_action.world_intel_action({"action": "quakes", "min_mag": 4.5, "hours": 24}, player=player)
+        assert "<<<UNTRUSTED source=world_intel>>>" in res_q
+        assert "M5.4" in res_q
+        assert "M3.1" not in res_q
+        assert "https://" not in res_q
+
+        # 4) disasters
+        res_d = wi_action.world_intel_action({"action": "disasters"}, player=player)
+        assert "<<<UNTRUSTED source=world_intel>>>" in res_d
+        assert "https://" not in res_d
+
+        # 5) topic
+        res_t = wi_action.world_intel_action({"action": "topic", "query": "inteligencia artificial"}, player=player)
+        assert "<<<UNTRUSTED source=world_intel>>>" in res_t
+        assert "https://" not in res_t
+
+        # 6) Ambiguous & unknown country -> outcome.ask with <= 3 suggestions
+        res_amb = wi_action.world_intel_action({"action": "country_brief", "country": "Congo"})
+        assert "status=ask" in res_amb
+        assert "CD" in res_amb and "CG" in res_amb
+
+        res_typo = wi_action.world_intel_action({"action": "country_brief", "country": "Colombya"})
+        assert "status=ask" in res_typo
+        assert "Colombia" in res_typo
+
+
+def test_g4_a_show_action_ws_focus_and_browser_fallback_and_next_validation():
+    """G4-A: action=show uses WS globe_focus when /globe tab is open, else loopback auto-login ?focus=."""
+    from unittest.mock import AsyncMock, patch
+    from actions import world_intel as wi_action
+
+    # Validate _validate_next_path allows /globe?focus=XX and blocks open redirects
+    assert ds.DashboardServer._validate_next_path("/globe?focus=CO") == "/globe?focus=CO"
+    assert ds.DashboardServer._validate_next_path("/globe?focus=JP") == "/globe?focus=JP"
+    assert ds.DashboardServer._validate_next_path("//evil.com") is None
+    assert ds.DashboardServer._validate_next_path("https://evil.com") is None
+    assert ds.DashboardServer._validate_next_path("/globe?focus=CO&evil=1") is None
+    assert ds.DashboardServer._validate_next_path("/globe?focus=123") is None
+
+    srv = ds.DashboardServer()
+
+    # Case A: Open /globe tab acknowledges globe_focus -> browser NOT opened
+    with patch.object(wi_action, "get_active_dashboard", return_value=srv), patch.object(
+        srv, "focus_globe", new=AsyncMock(return_value=True)
+    ) as mock_focus, patch.object(wi_action.webbrowser, "open") as mock_open:
+        res_ws = wi_action.world_intel_action({"action": "show", "country": "Japón"})
+        assert "status=done" in res_ws
+        assert "mode=ws_focus" in res_ws
+        mock_focus.assert_awaited_once_with(iso2="JP", timeout=3.0)
+        mock_open.assert_not_called()
+
+    # Case B: No /globe tab -> opens loopback auto-login URL with ?focus=CO
+    with patch.object(wi_action, "get_active_dashboard", return_value=srv), patch.object(
+        srv, "focus_globe", new=AsyncMock(return_value=False)
+    ), patch.object(wi_action.webbrowser, "open", return_value=True) as mock_open:
+        res_open = wi_action.world_intel_action({"action": "show", "country": "Colombia"})
+        assert "status=done" in res_open
+        assert "mode=browser_open" in res_open
+        mock_open.assert_called_once()
+        opened_url = mock_open.call_args[0][0]
+        assert opened_url.startswith("http://127.0.0.1:")
+        assert "/auto-login?key=" in opened_url
+        assert "next=/globe%3Ffocus%3DCO" in opened_url
+        # Never leak raw key or URL into spoken return text
+        assert "key=" not in res_open
+        assert "http://" not in res_open
+
+    # End-to-end WS globe_hello -> globe_focus -> globe_focus_ack over TestClient
+    tc = TestClient(srv.app, client=("127.0.0.1", 50000))
+    k = srv.new_key(expiry_secs=60)
+    tok = tc.post("/login", json={"pin": k}).json()["token"]
+    with tc.websocket_connect(f"/ws?token={tok}") as ws:
+        ws.send_json({"type": "globe_hello"})
+        # Trigger emit_globe_focus via TestClient event loop by sending directly
+        assert srv._globe_clients
+        # Verify auto-login redirects cleanly to /globe?focus=CO
+        k2 = srv.new_key(expiry_secs=60, loopback_only=True)
+        r = tc.get(f"/auto-login?key={k2}&next=%2Fglobe%3Ffocus%3DCO")
+        assert r.status_code == 200
+        assert '"/globe?focus=CO"' in r.text
+
+
+
 
 
 

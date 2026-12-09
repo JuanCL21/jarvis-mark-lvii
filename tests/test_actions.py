@@ -1,4 +1,4 @@
-"""Tests covering discovery and mocked execution of all 19 JARVIS actions.
+"""Tests covering discovery and mocked execution of all 20 JARVIS actions.
 
 Every test with OS, network, or hardware side effects (shutdown, restart, Wi-Fi,
 volume, messaging, browser, apps, web requests) is mocked so nothing real is
@@ -36,6 +36,7 @@ EXPECTED_ACTIONS = {
     "video_player",
     "weather_report",
     "web_search",
+    "world_intel",
     "youtube_video",
 }
 
@@ -45,10 +46,10 @@ def registry():
     return discover_actions(ACTIONS_DIR, logger=lambda _m: None)
 
 
-def test_discover_all_19_actions(registry):
+def test_discover_all_20_actions(registry):
     names = set(registry._actions.keys())
     assert names == EXPECTED_ACTIONS
-    assert len(names) == 19
+    assert len(names) == 20
     for name in EXPECTED_ACTIONS:
         rec = registry._actions[name]
         assert callable(rec.handler)

@@ -764,6 +764,9 @@ class DashboardServer:
         self._token_keys: dict[str, str]  = {}   # auth_token → session_key
         self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
         self._clients: set[WebSocket]     = set()
+        self._globe_clients: set[WebSocket] = set()
+        self._globe_focus_ack: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._ws_tokens: dict[WebSocket, str]     = {}  # /ws socket → auth_token
         self._audio_clients: dict[WebSocket, str] = {}  # /ws/phone-audio socket → auth_token
         self._history: list[dict]         = []
@@ -806,6 +809,51 @@ class DashboardServer:
             payload["lon"] = float(lon)
         await self.broadcast(payload)
 
+    async def focus_globe(
+        self,
+        *,
+        iso2: str | None = None,
+        lat: float | None = None,
+        lon: float | None = None,
+        timeout: float = 3.0,
+    ) -> bool:
+        """Emit globe_focus to connected /globe WS tabs and wait up to `timeout` s for ack.
+
+        Returns True if an open /globe tab acknowledged the focus, False otherwise.
+        """
+        if not self._globe_clients:
+            return False
+        payload: dict = {"type": "globe_focus"}
+        if iso2:
+            payload["iso2"] = str(iso2).strip().upper()
+        if lat is not None and lon is not None:
+            payload["lat"] = float(lat)
+            payload["lon"] = float(lon)
+
+        ack = asyncio.Event()
+        self._globe_focus_ack = ack
+        dead: set[WebSocket] = set()
+        sent = 0
+        for ws in list(self._globe_clients):
+            try:
+                await ws.send_json(payload)
+                sent += 1
+            except Exception:
+                dead.add(ws)
+        self._globe_clients -= dead
+        self._clients -= dead
+        if sent == 0:
+            self._globe_focus_ack = None
+            return False
+        try:
+            await asyncio.wait_for(ack.wait(), timeout=max(0.05, float(timeout)))
+            return True
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            if self._globe_focus_ack is ack:
+                self._globe_focus_ack = None
+
     # ── one-time key management ───────────────────────────────────────────
 
     def new_key(self, expiry_secs: int = 600, *, loopback_only: bool = False) -> str:
@@ -823,8 +871,8 @@ class DashboardServer:
         """Validate an internal redirect path for /auto-login (prevents open redirects).
 
         Accepts empty string (defaults to '/') or internal paths starting with a
-        single '/' without '//', backslashes, schemes, or control characters.
-        Returns None if invalid.
+        single '/' (optionally with ?focus=XX for /globe) without '//',
+        backslashes, schemes, or control characters. Returns None if invalid.
         """
         if not next_path:
             return "/"
@@ -835,7 +883,7 @@ class DashboardServer:
             or "://" in next_path
             or ":" in next_path
             or "@" in next_path
-            or not re.fullmatch(r"/[A-Za-z0-9/_-]*", next_path)
+            or not re.fullmatch(r"/[A-Za-z0-9/_-]*(?:\?focus=[A-Za-z]{2})?", next_path)
         ):
             return None
         return next_path
@@ -844,12 +892,22 @@ class DashboardServer:
     def _is_loopback_host(host: str) -> bool:
         return host in ("127.0.0.1", "::1", "localhost")
 
-    def make_globe_auto_login_url(self, expiry_secs: int = 60) -> str:
+    def make_globe_auto_login_url(
+        self, expiry_secs: int = 60, *, focus_iso2: str | None = None
+    ) -> str:
         """Create a 60s loopback-only one-time auto-login URL opening /globe."""
+        from urllib.parse import quote
+
         key = self.new_key(expiry_secs=expiry_secs, loopback_only=True)
         scheme = "https" if self._ssl_enabled() else "http"
         port = SECURE_PORT if self._ssl_enabled() else PORT
-        return f"{scheme}://127.0.0.1:{port}/auto-login?key={key}&next=/globe"
+        target = "/globe"
+        if focus_iso2:
+            code = str(focus_iso2).strip().upper()
+            if len(code) == 2 and code.isalpha():
+                target = f"/globe?focus={code}"
+        next_param = target if "?" not in target else quote(target, safe="/")
+        return f"{scheme}://127.0.0.1:{port}/auto-login?key={key}&next={next_param}"
 
     @staticmethod
     def _read_config() -> dict:
@@ -1403,7 +1461,15 @@ class DashboardServer:
             try:
                 while True:
                     data = await websocket.receive_json()
-                    if data.get("type") == "command":
+                    msg_type = data.get("type")
+                    if msg_type == "globe_hello":
+                        self._globe_clients.add(websocket)
+                        continue
+                    if msg_type == "globe_focus_ack":
+                        if self._globe_focus_ack is not None:
+                            self._globe_focus_ack.set()
+                        continue
+                    if msg_type == "command":
                         enc = data.get("enc", "")
                         if enc:
                             t = self._decrypt(tok, enc)
@@ -1423,6 +1489,7 @@ class DashboardServer:
                 pass
             finally:
                 self._clients.discard(websocket)
+                self._globe_clients.discard(websocket)
                 self._ws_tokens.pop(websocket, None)
 
         # ── World Intelligence API (G1) ───────────────────────────────────
@@ -1567,7 +1634,21 @@ class DashboardServer:
 
         print(f"[Dashboard] {self.get_url()}")
         print("[Dashboard] Press 'Remote Control' in JARVIS UI to get the QR code.")
+        global _ACTIVE_DASHBOARD
+        self._loop = asyncio.get_running_loop()
+        _ACTIVE_DASHBOARD = self
         try:
             await uvicorn.Server(cfg).serve()
         finally:
+            if _ACTIVE_DASHBOARD is self:
+                _ACTIVE_DASHBOARD = None
+            self._loop = None
             await self.aclose()
+
+
+_ACTIVE_DASHBOARD: DashboardServer | None = None
+
+
+def get_active_dashboard() -> DashboardServer | None:
+    """Return the currently serving DashboardServer instance, or None."""
+    return _ACTIVE_DASHBOARD
