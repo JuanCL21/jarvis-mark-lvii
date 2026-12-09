@@ -406,3 +406,39 @@ def test_a1_6_open_app_allows_http_and_internal_ms_settings():
         # Allowed ONLY for computer_settings
         assert oa.launch_internal_uri("ms-settings:display", caller="computer_settings") is True
         m_start.assert_called_once_with("ms-settings:display")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A1.7 — game_updater restores pyautogui.FAILSAFE via try/finally
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a1_7_game_updater_restores_pyautogui_failsafe_on_return_and_error(monkeypatch):
+    import sys
+    import types
+    import actions.game_updater as gu
+
+    fake_pag = types.SimpleNamespace(
+        FAILSAFE=True,
+        click=MagicMock(),
+        typewrite=MagicMock(),
+    )
+    fake_win = types.SimpleNamespace(
+        title="Steam Install", width=500, visible=True, left=10, top=10, height=400,
+        activate=MagicMock(),
+    )
+    fake_gw = types.SimpleNamespace(getAllWindows=lambda: [fake_win])
+
+    monkeypatch.setitem(sys.modules, "pyautogui", fake_pag)
+    monkeypatch.setitem(sys.modules, "pygetwindow", fake_gw)
+    monkeypatch.setattr(gu.time, "sleep", lambda _s: None)
+
+    # Normal return restores FAILSAFE=True
+    res = gu._handle_install_dialog_pyautogui("Cyberpunk", {"letter": "D"})
+    assert "D:" in res
+    assert fake_pag.FAILSAFE is True
+
+    # Exception inside click still restores FAILSAFE=True
+    fake_pag.click.side_effect = RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"):
+        gu._handle_install_dialog_pyautogui("Cyberpunk", {"letter": "D"})
+    assert fake_pag.FAILSAFE is True
