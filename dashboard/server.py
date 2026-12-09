@@ -1021,6 +1021,7 @@ class DashboardServer:
                 ".jpg": "image/jpeg",
                 ".jpeg": "image/jpeg",
                 ".png": "image/png",
+                ".svg": "image/svg+xml",
                 ".txt": "text/plain; charset=utf-8",
                 ".md": "text/markdown; charset=utf-8",
             }

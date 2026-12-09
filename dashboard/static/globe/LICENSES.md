@@ -10,3 +10,4 @@ Todos los recursos se sirven localmente desde el dashboard de JARVIS sin CDN ext
 | `data/names_es.json` | 177 territorios (ISO-3166-1 + IANA tz) | Generado para JARVIS | Propio del proyecto |
 | `textures/earth_day_2048.jpg` | 2048×1024 px JPEG (512 KB) | NASA Visible Earth Blue Marble vía Three.js `r169` (`examples/textures/planets/earth_atmos_2048.jpg`) | Dominio Público (NASA) / MIT (Three.js) |
 | `textures/earth_night_2048.jpg` | 2048×1024 px JPEG (188 KB, optimizado desde PNG) | NASA Earth Observatory Black Marble vía Three.js `r169` (`examples/textures/planets/earth_lights_2048.png`) | Dominio Público (NASA) / MIT (Three.js) |
+| `flags/*.svg` | `flag-icons@7.2.3` (4×3 SVG minificados, solo países de Natural Earth 110m) | `https://cdn.jsdelivr.net/npm/flag-icons@7.2.3/flags/4x3/` | MIT (`flags/FLAG_ICONS_LICENSE.txt`) |
