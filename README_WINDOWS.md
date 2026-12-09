@@ -89,9 +89,55 @@ O haz doble clic en el acceso directo **JARVIS** del Escritorio (ejecuta `run.ps
 
 ---
 
+## Globo e inteligencia mundial
+
+JARVIS incluye un **Globo 3D de Inteligencia Mundial** local (`/globe` en el dashboard, 100 % sin CDN) respaldado por un único servicio en segundo plano (`core/world_intel/`) que alimenta tanto la interfaz visual como la herramienta de voz `world_intel`.
+
+### Cómo abrirlo
+- **Desde el HUD:** abre el panel **CONTROLS** y pulsa **`🌐 GLOBO`**. Se abre tu navegador automáticamente mediante un enlace de inicio de sesión de un solo uso válido por 60 s solo en `127.0.0.1`.
+- **Por voz:** dile *"Jarvis, muéstrame Japón en el globo"*. Si ya tienes una pestaña de `/globe` abierta, JARVIS la gira hacia el país en tiempo real por WebSocket sin abrir una pestaña nueva; si está cerrada, la abre enfocada directamente en ese país.
+
+### Frases de voz útiles
+- **Resumen de país:** *"Jarvis, dame un resumen de Colombia"* (hora local, PIB, inflación, tipo de cambio, hasta 5 titulares y eventos cercanos; los enlaces completos aparecen en el panel de contenido del HUD).
+- **Economía:** *"Jarvis, cómo está la economía de Alemania"*.
+- **Sismos recientes:** *"Jarvis, qué sismos de magnitud mayor a 5 hubo hoy"*.
+- **Desastres activos:** *"Jarvis, hay alertas de desastres activas ahora mismo"*.
+- **Noticias temáticas:** *"Jarvis, qué noticias hay sobre energía solar"*.
+- **Enfocar el globo:** *"Jarvis, enfoca el globo en Brasil"*.
+
+### Cómo crear y gestionar alertas vigiladas
+Las alertas vigiladas corren en Python puro (sin despertar al modelo de IA ni gastar tokens) únicamente cuando tienes al menos una regla configurada:
+- **Crear alerta por voz:** *"Jarvis, avísame si hay un sismo de más de 6 en Colombia aunque sea de noche"* o *"Jarvis, envíame un aviso al celular si hay una alerta roja de desastre en Japón"*.
+  - Antes de guardarla, JARVIS muestra un **banner de confirmación** en el HUD describiendo exactamente la regla en español.
+  - Canales de entrega (`deliver`): `voice` (voz en el PC), `notify` (notificación de Windows), `both` (voz + Windows), `phone` (celular vía `ntfy`) o `all` (todos).
+  - Respetan tus `quiet_hours` de `memory\routines.json` salvo que actives el permiso explícito para avisar en horas silenciosas.
+  - Cada evento se deduplica por ID en `memory\world_cache\alerted.json` (retención de 7 días) para no repetir avisos.
+- **Consultar alertas:** *"Jarvis, qué alertas mundiales tengo activas"*.
+- **Eliminar alerta:** *"Jarvis, elimina la alerta `<ID>`"*.
+
+> **Importante:** las alertas vigiladas solo funcionan mientras el **PC esté encendido** y **JARVIS esté abierto o minimizado en la bandeja del sistema**. Si apagas el equipo o cierras JARVIS por completo, no se emitirán avisos hasta que vuelva a arrancar.
+
+### Cómo configurar avisos al celular (`ntfy`)
+1. Instala la app gratuita **ntfy** en tu teléfono (Android o iOS).
+2. En el HUD de JARVIS, abre **⚙ SETUP → `📱 AVISOS AL CELULAR`**.
+3. Escanea el **código QR** desde la app (o suscríbete manualmente al tema privado `jarvis-...` generado aleatoriamente con 24 caracteres de alta entropía).
+4. Pulsa **`Probar notificación`** para confirmar que el aviso llega a tu celular.
+5. *(Opcional)* Si usas un servidor `ntfy` propio o cuenta autenticada, puedes definir `"ntfy_server"` y `"ntfy_token"` en `config\api_keys.json`. Los avisos usan prioridad `5` (*urgent*) para sismos `≥ M6.5` o alertas rojas GDACS, y `4` (*high*) para el resto, construidos exclusivamente con datos estructurados y sin información personal.
+
+### Fuentes de datos y límites
+Todas las consultas pasan por el backend local (máx. 4 peticiones simultáneas globales y 1 por fuente, timeout 8 s, caché en memoria y disco en `memory\world_cache\` con respaldo *stale* si una fuente falla):
+- **Sismos:** USGS (`2.5_day` + `4.5_week`, TTL **60 s**), con respaldo automático a **EMSC** tras 2 fallos seguidos.
+- **Desastres globales:** GDACS GeoJSON con respaldo RSS (TTL **10 min**). Los sismos reportados por GDACS y USGS/EMSC se deduplican automáticamente.
+- **Noticias por país o tema:** Google News RSS (TTL **15 min**; idioma configurable con `"world_news_lang"`, por defecto `"es-419"`).
+- **Economía:** Banco Mundial — PIB e inflación del último año publicado (TTL **24 h**; los datos macroeconómicos pueden tener rezago anual).
+- **Divisas:** `open.er-api.com` (con atribución en la interfaz) y respaldo **Frankfurter** (TTL **12 h**).
+- **Seguridad:** todos los textos externos se escapan en el navegador (`textContent`, nunca `innerHTML`) y llegan al modelo de voz envueltos en `outcome.untrusted()`.
+
+---
+
 ## Pruebas automáticas (`pytest`)
 
-Para ejecutar la suite completa de pruebas offline (las 19 acciones con mocks, rutas `%APPDATA%`, filtro de audio, `TaskStore`, memoria sobre copia temporal, `pending_session.json`, seguridad del dashboard, instancia única, modo bajo consumo, bandeja y auto-inicio):
+Para ejecutar la suite completa de pruebas offline (las 20 acciones con mocks, rutas `%APPDATA%`, filtro de audio, `TaskStore`, memoria sobre copia temporal, `pending_session.json`, seguridad del dashboard, inteligencia mundial y alertas, instancia única, modo bajo consumo, bandeja y auto-inicio):
 
 ```powershell
 .\tests.ps1
