@@ -149,6 +149,21 @@ def test_config_defaults_and_gitignore(tmp_path, monkeypatch):
     assert "memory/world_cache/" in gi
 
 
+def test_g1_2_local_time_respects_dst_with_tzdata():
+    from datetime import datetime, timezone
+    from core.world_intel.countries import get_local_time
+
+    # Europe/Madrid: CET (UTC+1) in January vs CEST (UTC+2) in July
+    winter_utc = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+    summer_utc = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
+    assert get_local_time("ES", winter_utc) == "13:00"
+    assert get_local_time("ES", summer_utc) == "14:00"
+
+    # America/New_York: EST (UTC-5) in January vs EDT (UTC-4) in July
+    assert get_local_time("US", winter_utc) == "07:00"
+    assert get_local_time("US", summer_utc) == "08:00"
+
+
 # ── Individual sources with real sample fixtures ──────────────────────────────
 
 def test_usgs_emsc_gdacs_worldbank_fx_gnews_sources_offline():
