@@ -22,12 +22,204 @@ import sys
 import json
 import shutil
 import subprocess
+import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 from datetime import datetime
 
 # Model choice, timeout and fallback ladder all live in core/gemini.py.
 from core import gemini
+from actions.file_controller import _is_safe_path as _fc_is_safe_path
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_MAX_EXTRACT_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
+_MAX_EXTRACT_FILES = 10_000
+
+_BLOCKED_PARTS_SEQUENCES: tuple[tuple[str, ...], ...] = (
+    ("config", "certs"),
+    ("config", "whatsapp_web"),
+    (".ssh",),
+    (".aws",),
+    (".gnupg",),
+    (".kube",),
+    ("google", "chrome", "user data"),
+    ("microsoft", "edge", "user data"),
+    ("bravesoftware", "brave-browser", "user data"),
+    ("mozilla", "firefox", "profiles"),
+    ("opera software",),
+    ("vivaldi", "user data"),
+    ("jarvis", "profiles"),
+    ("appdata", "roaming", "microsoft", "credentials"),
+    ("appdata", "local", "microsoft", "credentials"),
+    ("appdata", "roaming", "microsoft", "protect"),
+    ("appdata", "roaming", "microsoft", "vault"),
+    ("appdata", "local", "microsoft", "vault"),
+)
+
+
+def _uploads_roots() -> list[Path]:
+    roots: list[Path] = []
+    try:
+        from dashboard.server import UPLOADS_DIR
+        roots.append(Path(UPLOADS_DIR))
+    except Exception:
+        pass
+    roots.append(_PROJECT_ROOT / "uploads")
+    return roots
+
+
+def _contains_subsequence(parts: tuple[str, ...], seq: tuple[str, ...]) -> bool:
+    n = len(seq)
+    if n == 0 or len(parts) < n:
+        return False
+    for i in range(len(parts) - n + 1):
+        if parts[i : i + n] == seq:
+            return True
+    return False
+
+
+def _is_blocked_sensitive_path(target: Path) -> bool:
+    """Return True if *target* points to secrets, SSH keys, browser profiles, or AppData credentials."""
+    try:
+        resolved = target.resolve()
+    except Exception:
+        return True
+
+    name_low = resolved.name.lower()
+    if name_low == ".env" or (name_low.startswith(".env.") and name_low != ".env.example"):
+        return True
+
+    parts_low = tuple(p.lower() for p in resolved.parts)
+    if name_low == "api_keys.json" and "config" in parts_low:
+        return True
+    try:
+        if resolved == (_PROJECT_ROOT / "config" / "api_keys.json").resolve():
+            return True
+        certs_dir = (_PROJECT_ROOT / "config" / "certs").resolve()
+        if resolved == certs_dir or resolved.is_relative_to(certs_dir):
+            return True
+    except Exception:
+        return True
+
+    for seq in _BLOCKED_PARTS_SEQUENCES:
+        if _contains_subsequence(parts_low, seq):
+            return True
+    return False
+
+
+def _is_allowed_path(target: Path) -> bool:
+    """Allow only paths inside Path.home() or uploads dir, never sensitive locations."""
+    if _is_blocked_sensitive_path(target):
+        return False
+    if _fc_is_safe_path(target):
+        return True
+    try:
+        resolved = target.resolve()
+        for root in _uploads_roots():
+            r_res = root.resolve()
+            if resolved == r_res or resolved.is_relative_to(r_res):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _safe_extract_archive(
+    archive_path: Path,
+    dest: Path,
+    *,
+    max_bytes: int = _MAX_EXTRACT_BYTES,
+    max_files: int = _MAX_EXTRACT_FILES,
+) -> tuple[int, int]:
+    """Manually extract ZIP or TAR archives with anti-Zip-Slip, file count, and byte limits."""
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_root = dest.resolve()
+    ext = archive_path.suffix.lower()
+    total_files = 0
+    total_bytes = 0
+
+    def _safe_member_target(member_name: str) -> Path:
+        if not member_name or member_name.startswith(("/", "\\")):
+            raise ValueError(f"Unsafe absolute archive member: {member_name!r}")
+        # Reject Windows drive letters like C:foo
+        if len(member_name) >= 2 and member_name[1] == ":":
+            raise ValueError(f"Unsafe drive-prefixed archive member: {member_name!r}")
+        target = (dest_root / member_name).resolve()
+        if target != dest_root and not target.is_relative_to(dest_root):
+            raise ValueError(f"Zip-Slip traversal blocked: {member_name!r}")
+        return target
+
+    if ext == ".zip":
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > max_files:
+                raise ValueError(
+                    f"Archive exceeds maximum allowed file count ({len(infos)} > {max_files})."
+                )
+            for info in infos:
+                # Reject symlinks stored in ZIP
+                mode = (info.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    raise ValueError(f"Symlink entry blocked in archive: {info.filename!r}")
+                target = _safe_member_target(info.filename)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                total_files += 1
+                if total_files > max_files:
+                    raise ValueError(f"Archive exceeds maximum allowed file count ({max_files}).")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, open(target, "wb") as dst_f:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise ValueError(
+                                f"Archive exceeds maximum extracted size ({max_bytes} bytes)."
+                            )
+                        dst_f.write(chunk)
+        return total_files, total_bytes
+
+    if ext in (".tar", ".gz", ".tgz", ".bz2", ".xz"):
+        with tarfile.open(archive_path, "r:*") as tf:
+            members = tf.getmembers()
+            if len(members) > max_files:
+                raise ValueError(
+                    f"Archive exceeds maximum allowed file count ({len(members)} > {max_files})."
+                )
+            for member in members:
+                if member.issym() or member.islnk() or member.isdev():
+                    raise ValueError(f"Special/link entry blocked in tar archive: {member.name!r}")
+                target = _safe_member_target(member.name)
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                if not member.isfile():
+                    continue
+                total_files += 1
+                if total_files > max_files:
+                    raise ValueError(f"Archive exceeds maximum allowed file count ({max_files}).")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                with src, open(target, "wb") as dst_f:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise ValueError(
+                                f"Archive exceeds maximum extracted size ({max_bytes} bytes)."
+                            )
+                        dst_f.write(chunk)
+        return total_files, total_bytes
+
+    raise ValueError(f"Unsupported archive format: {ext}")
 
 def _get_api_key() -> str:
     config_path = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"
@@ -755,12 +947,13 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
     if action == "extract":
         from core import confirm
         dest = Path(params.get("destination", str(path.parent / path.stem)))
+        if not _is_allowed_path(dest):
+            return f"Access denied: destination path is not allowed ({dest})."
 
         def _do_extract() -> str:
-            dest.mkdir(parents=True, exist_ok=True)
             try:
-                shutil.unpack_archive(path, dest)
-                return f"Extracted to: {dest}"
+                n_files, n_bytes = _safe_extract_archive(path, dest)
+                return f"Extracted {n_files} files ({n_bytes} bytes) to: {dest}"
             except Exception as e:
                 return f"Extract failed: {e}"
 
@@ -821,6 +1014,8 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
         return "No file path provided."
 
     path = Path(file_path_str)
+    if not _is_allowed_path(path):
+        return f"Access denied: path is outside allowed folders or points to protected credentials ({file_path_str})."
     if not path.exists():
         return f"File not found: {file_path_str}"
     if not path.is_file():
