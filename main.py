@@ -3241,12 +3241,17 @@ def main():
 
     _setup_logging()
 
+    from core.crash_guard import install_exception_hooks, set_ui_notifier
+
+    install_exception_hooks()
+
     guard = SingleInstanceGuard()
     if not guard.acquire():
         _log_info("[JARVIS] Already running — brought existing window to front.")
         sys.exit(0)
 
     ui = JarvisUI("face.png")
+    set_ui_notifier(ui.write_log)
     guard.set_activate_callback(ui.bring_to_front)
     holder: dict = {}
 
