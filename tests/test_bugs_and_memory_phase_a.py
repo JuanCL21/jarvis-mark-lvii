@@ -334,3 +334,88 @@ def test_a2_7_linux_firewall_iterates_ports_without_name_error(monkeypatch):
     ds._ensure_network_access(8000, 8001)
     assert any("8000/tcp" in c for c in calls)
     assert any("8001/tcp" in c for c in calls)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A3 — Atomic memory writes & daily rotating backups (7 days)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a3_interrupted_write_preserves_original_memory_intact(monkeypatch, tmp_path):
+    import json
+    import os
+    from memory import memory_manager as mm
+
+    mem_file = tmp_path / "long_term.json"
+    original = {
+        "identity": {"name": {"value": "Juan", "updated": "2026-12-08"}},
+        "preferences": {},
+        "projects": {},
+        "relationships": {},
+        "wishes": {},
+        "notes": {},
+    }
+    mem_file.write_text(json.dumps(original, indent=2), encoding="utf-8")
+    monkeypatch.setattr(mm, "MEMORY_PATH", mem_file)
+
+    # 1. Crash during os.replace leaves original file untouched and removes .tmp
+    real_replace = os.replace
+
+    def _boom_replace(_src, _dst):
+        raise OSError("simulated power loss during replace")
+
+    monkeypatch.setattr(os, "replace", _boom_replace)
+    mutated = dict(original, notes={"new": {"value": "corrupt?", "updated": "2026-12-08"}})
+    with pytest.raises(OSError, match="simulated power loss"):
+        mm.save_memory(mutated)
+
+    assert json.loads(mem_file.read_text(encoding="utf-8")) == original
+    assert not (tmp_path / "long_term.json.tmp").exists()
+
+    # 2. Transient PermissionError on Windows retries and succeeds
+    attempts = {"n": 0}
+
+    def _flaky_replace(src, dst):
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            raise PermissionError("antivirus lock")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(mm.os, "replace", _flaky_replace)
+    monkeypatch.setattr(mm.time, "sleep", lambda _s: None)
+    mm.save_memory(mutated)
+    assert attempts["n"] == 3
+    assert json.loads(mem_file.read_text(encoding="utf-8"))["notes"]["new"]["value"] == "corrupt?"
+
+
+def test_a3_daily_rotating_backups_keep_latest_7_and_gitignored(monkeypatch, tmp_path):
+    from memory import memory_manager as mm
+
+    mem_file = tmp_path / "long_term.json"
+    routines_file = tmp_path / "routines.json"
+    mem_file.write_text('{"identity": {"user": {"value": "ok"}}}', encoding="utf-8")
+    routines_file.write_text('{"routines": []}', encoding="utf-8")
+    monkeypatch.setattr(mm, "MEMORY_PATH", mem_file)
+
+    bdir = tmp_path / "backups"
+    # Simulate 10 consecutive days of startup backups
+    for day in range(1, 11):
+        day_str = f"2026-12-{day:02d}"
+        created = mm.backup_memory_files(backup_dir=bdir, keep_days=7, today=day_str)
+        assert len(created) == 2
+
+    # Idempotent on same day
+    again = mm.backup_memory_files(backup_dir=bdir, keep_days=7, today="2026-12-10")
+    assert again == []
+
+    lt_backups = sorted(p.name for p in bdir.glob("long_term_*.json"))
+    rt_backups = sorted(p.name for p in bdir.glob("routines_*.json"))
+    assert len(lt_backups) == 7
+    assert len(rt_backups) == 7
+    assert lt_backups[0] == "long_term_2026-12-04.json"
+    assert lt_backups[-1] == "long_term_2026-12-10.json"
+    assert rt_backups[0] == "routines_2026-12-04.json"
+    assert rt_backups[-1] == "routines_2026-12-10.json"
+
+    # Verify memory/backups/ is in .gitignore
+    gitignore = (Path(mm.BASE_DIR) / ".gitignore").read_text(encoding="utf-8")
+    assert "memory/backups/" in gitignore

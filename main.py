@@ -63,7 +63,7 @@ from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
     save_pending_session, pop_pending_session,
-    search_memory, set_trim_notifier,
+    search_memory, set_trim_notifier, backup_memory_files,
 )
 
 # The file-backed tools (open_app, web_search, browser_control, …) are no longer
@@ -2784,6 +2784,10 @@ class JarvisLive:
             log  = self.ui.write_log,
         )
         set_trim_notifier(self.ui.write_log)
+        try:
+            backup_memory_files()
+        except Exception as e:
+            print(f"[Memory] ⚠️ Startup backup failed: {e}")
 
         # Tell the device picker the exact rates the streams open at, from the
         # constants that actually open them — so it can never list a device that

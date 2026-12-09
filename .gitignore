@@ -19,6 +19,7 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
 memory/pending_session.json
+memory/backups/
 memory/*.db
 
 # ── Python build noise ────────────────────────────────────────────────────────

@@ -1,5 +1,8 @@
 import json
+import os
 import re
+import shutil
+import time
 from datetime import datetime
 from threading import Lock
 from pathlib import Path
@@ -115,16 +118,95 @@ def _trim_to_limit(memory: dict) -> dict:
             pass
     return memory
 
+def _atomic_write_json(path: Path, data: dict) -> None:
+    """Write ``data`` as JSON atomically via ``.tmp`` + ``os.replace`` with retries.
+
+    Matches ``memory/config_manager.py`` so a crash or mid-write exception never
+    truncates or corrupts the existing file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2, ensure_ascii=False)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        raise
+
+
+def backup_memory_files(
+    backup_dir: Path | None = None,
+    keep_days: int = 7,
+    today: str | None = None,
+) -> list[Path]:
+    """Create at most one daily backup per file for ``long_term.json`` and
+    ``routines.json`` inside ``memory/backups/``, keeping the latest ``keep_days``.
+    """
+    bdir = backup_dir if backup_dir is not None else (MEMORY_PATH.parent / "backups")
+    day = today or datetime.now().strftime("%Y-%m-%d")
+    sources = (MEMORY_PATH, MEMORY_PATH.parent / "routines.json")
+    created: list[Path] = []
+
+    with _lock:
+        for src in sources:
+            if not src.exists() or not src.is_file():
+                continue
+            bdir.mkdir(parents=True, exist_ok=True)
+            dest = bdir / f"{src.stem}_{day}{src.suffix}"
+            if not dest.exists():
+                tmp = dest.with_name(dest.name + ".tmp")
+                try:
+                    shutil.copy2(src, tmp)
+                    for attempt in range(20):
+                        try:
+                            os.replace(tmp, dest)
+                            break
+                        except PermissionError:
+                            if attempt == 19:
+                                raise
+                            time.sleep(0.05)
+                    created.append(dest)
+                except Exception as exc:
+                    try:
+                        if tmp.exists():
+                            tmp.unlink()
+                    except Exception:
+                        pass
+                    print(f"[Memory] ⚠️ Backup failed for {src.name}: {exc}")
+
+            # Rotate: keep only the newest `keep_days` backups for this source
+            pattern = f"{src.stem}_????-??-??{src.suffix}"
+            existing = sorted(bdir.glob(pattern), key=lambda p: p.name, reverse=True)
+            for stale in existing[keep_days:]:
+                try:
+                    stale.unlink()
+                except Exception:
+                    pass
+
+    return created
+
+
 def save_memory(memory: dict) -> None:
     if not isinstance(memory, dict):
         return
     memory = _trim_to_limit(memory)
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _atomic_write_json(MEMORY_PATH, memory)
 
 
 def _truncate_value(val: str) -> str:
@@ -445,11 +527,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
     sessions.append(entry)
     memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
-        MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        _atomic_write_json(MEMORY_PATH, memory)
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -468,10 +546,7 @@ def pop_last_session() -> dict | None:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            MEMORY_PATH.write_text(
-                json.dumps(memory, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            _atomic_write_json(MEMORY_PATH, memory)
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")
@@ -489,15 +564,12 @@ def save_pending_session(turns: list[str], language: str = "") -> None:
         return
     with _lock:
         try:
-            PENDING_SESSION_PATH.parent.mkdir(parents=True, exist_ok=True)
             payload = {
                 "date": datetime.now().strftime("%Y-%m-%d"),
                 "language": language or "",
                 "turns": cleaned,
             }
-            tmp = PENDING_SESSION_PATH.with_name(PENDING_SESSION_PATH.name + ".tmp")
-            tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(PENDING_SESSION_PATH)
+            _atomic_write_json(PENDING_SESSION_PATH, payload)
             print(f"[Memory] Saved raw session ({len(cleaned)} turns) for next startup summary.")
         except Exception as e:
             print(f"[Memory] ⚠️ save_pending_session error: {e}")
