@@ -279,29 +279,90 @@ def _clear_field() -> str:
     pyautogui.press("delete")
     return "Field cleared"
 
+def _focus_window_windows(title: str) -> str:
+    """Focus a visible Windows top-level window matching *title* via Win32 APIs (no shell)."""
+    needle = (title or "").strip().lower()
+    if not needle:
+        return "focus_window (Windows) failed: empty window title"
+
+    import ctypes
+    import win32con
+    import win32gui
+
+    exact: list[int] = []
+    partial: list[int] = []
+
+    def _enum_cb(hwnd: int, _extra) -> bool:
+        if not win32gui.IsWindowVisible(hwnd):
+            return True
+        wtext = (win32gui.GetWindowText(hwnd) or "").strip()
+        if not wtext:
+            return True
+        low = wtext.lower()
+        if low == needle:
+            exact.append(hwnd)
+        elif needle in low:
+            partial.append(hwnd)
+        return True
+
+    win32gui.EnumWindows(_enum_cb, None)
+    candidates = exact or partial
+    if not candidates:
+        return f"focus_window (Windows): no visible window matching '{title}'"
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def _raise(hwnd: int) -> bool:
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        try:
+            win32gui.SetForegroundWindow(hwnd)
+            return True
+        except Exception:
+            pass
+        fore = user32.GetForegroundWindow()
+        if not fore:
+            return False
+        their = user32.GetWindowThreadProcessId(fore, None)
+        ours = kernel32.GetCurrentThreadId()
+        if not their or their == ours:
+            return False
+        if not user32.AttachThreadInput(ours, their, True):
+            return False
+        try:
+            user32.BringWindowToTop(hwnd)
+            return bool(user32.SetForegroundWindow(hwnd))
+        finally:
+            user32.AttachThreadInput(ours, their, False)
+
+    for hwnd in candidates:
+        if _raise(hwnd):
+            time.sleep(0.3)
+            return f"Focused window: {win32gui.GetWindowText(hwnd) or title}"
+    return f"focus_window (Windows): could not focus window matching '{title}'"
+
+
 def _focus_window(title: str) -> str:
     os_name = _get_os()
 
     if os_name == "windows":
         try:
-            script = f'(New-Object -ComObject WScript.Shell).AppActivate("{title}")'
-            subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True, timeout=5, **_WIN_HIDE,
-            )
-            time.sleep(0.3)
-            return f"Focused window: {title}"
+            return _focus_window_windows(title)
         except Exception as e:
             return f"focus_window (Windows) failed: {e}"
 
     if os_name == "mac":
         script = (
-            f'tell application "System Events" to '
-            f'set frontmost of (first process whose name contains "{title}") to true'
+            "on run argv\n"
+            "  set targetTitle to item 1 of argv\n"
+            '  tell application "System Events" to '
+            "set frontmost of (first process whose name contains targetTitle) to true\n"
+            "end run"
         )
         try:
             subprocess.run(
-                ["osascript", "-e", script],
+                ["osascript", "-e", script, "--", title],
                 capture_output=True, timeout=5,
             )
             time.sleep(0.3)
