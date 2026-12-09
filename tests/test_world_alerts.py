@@ -369,6 +369,16 @@ def test_g5_a_ntfy_config_topic_generation_and_delivery(tmp_path, monkeypatch):
     assert re.match(r"^jarvis-[A-Za-z0-9_-]{24}$", topic1), f"Bad topic format: {topic1}"
     assert config_manager.get_ntfy_topic(create=True) == topic1
 
+    # B1.0a: rotation creates a distinct valid topic & masking hides the secret suffix
+    topic_rot = config_manager.rotate_ntfy_topic()
+    assert topic_rot != topic1
+    assert re.match(r"^jarvis-[A-Za-z0-9_-]{24}$", topic_rot)
+    assert config_manager.get_ntfy_topic(create=True) == topic_rot
+    masked = config_manager.mask_ntfy_topic(topic_rot)
+    assert masked.startswith("jarvis-") and masked.endswith("…") and len(masked) == 12
+    assert topic_rot not in masked
+    topic1 = topic_rot
+
     # 2) Priority mapping & structured payload (G4.3: no untrusted title/summary)
     now = datetime(2026, 12, 9, 6, 30, 0, tzinfo=timezone.utc)
     q_urgent = {

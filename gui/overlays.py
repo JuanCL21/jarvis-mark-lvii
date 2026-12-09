@@ -1919,7 +1919,7 @@ class PhoneAlertsOverlay(QWidget):
     closed = pyqtSignal()
     _test_done_sig = pyqtSignal(bool)
 
-    _OW, _OH = 420, 440
+    _OW, _OH = 420, 470
 
     def __init__(self, server: str, topic: str, parent=None):
         super().__init__(parent)
@@ -2003,6 +2003,13 @@ class PhoneAlertsOverlay(QWidget):
         self._test_btn.clicked.connect(self._send_test)
         btn_row.addWidget(self._test_btn, 1)
 
+        self._regen_btn = QPushButton("REGENERAR TEMA")
+        self._regen_btn.setFixedHeight(32)
+        self._regen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._regen_btn.setStyleSheet(btn_css("dim"))
+        self._regen_btn.clicked.connect(self._regenerate_topic)
+        btn_row.addWidget(self._regen_btn)
+
         close_btn = QPushButton("Cerrar")
         close_btn.setFixedHeight(32)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2073,6 +2080,17 @@ class PhoneAlertsOverlay(QWidget):
         else:
             self._status_lbl.setText("✕ No se pudo enviar la notificación. Verifica tu conexión.")
             self._status_lbl.setStyleSheet("color: #f87171; background: transparent;")
+
+    def _regenerate_topic(self) -> None:
+        from memory import config_manager
+
+        new_topic = config_manager.rotate_ntfy_topic()
+        self._topic = new_topic
+        self._subscribe_url = f"{self._server}/{self._topic}"
+        self._topic_lbl.setText(self._topic)
+        self._render_qr(self._subscribe_url)
+        self._status_lbl.setText("✓ Nuevo tema generado. Vuelve a escanear el QR en la app ntfy.")
+        self._status_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
 
     def _do_close(self) -> None:
         self.hide()

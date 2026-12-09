@@ -2406,7 +2406,9 @@ class MainWindow(QMainWindow):
         ov.closed.connect(lambda: setattr(self, "_phone_alerts_overlay", None))
         ov.show()
         self._phone_alerts_overlay = ov
-        self._log.append_log(f"SYS: Avisos al celular (ntfy) listos — tema: {topic}")
+        self._log.append_log(
+            f"SYS: Avisos al celular (ntfy) listos — tema: {config_manager.mask_ntfy_topic(topic)}"
+        )
 
     def _open_globe(self):
         self._close_controls()

@@ -1060,6 +1060,30 @@ def generate_ntfy_topic() -> str:
     return "jarvis-" + secrets.token_urlsafe(18)[:24]
 
 
+def mask_ntfy_topic(topic: str | None) -> str:
+    """Mask an ntfy topic for logs/reports (treated as a secret): 'jarvis-XXXX…'."""
+    s = str(topic or "").strip()
+    if not s:
+        return "(sin tema)"
+    if len(s) <= 11:
+        return s[:4] + "…"
+    return s[:11] + "…"
+
+
+@_locked
+def rotate_ntfy_topic() -> str:
+    """Atomically generate and persist a brand-new ntfy topic, invalidating the old one."""
+    data = _read_for_write()
+    old = str(data.get("ntfy_topic") or "").strip()
+    topic = generate_ntfy_topic()
+    while topic == old:
+        topic = generate_ntfy_topic()
+    data["ntfy_topic"] = topic
+    ensure_config_dir()
+    _write_config(data)
+    return topic
+
+
 def get_ntfy_server() -> str:
     """Return configured ntfy server base URL without trailing slash (default https://ntfy.sh)."""
     raw = str(load_api_keys().get("ntfy_server") or "").strip().rstrip("/")
