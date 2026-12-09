@@ -14,10 +14,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, TypeVar
+
+T = TypeVar("T")
 
 import httpx
 
@@ -217,14 +220,19 @@ class WorldIntelService:
         self.cache = WorldCache(cache_dir=cache_dir)
         self._external_client = client
         self._client: httpx.AsyncClient | None = client
-        self._client_loop: asyncio.AbstractEventLoop | None = None
         self._timeout = float(timeout_seconds)
         self._max_retries = int(max_retries)
         self._backoff_base = float(backoff_base)
 
-        self._global_sem = asyncio.Semaphore(max_concurrent_total)
-        self._per_source_limit = max_concurrent_per_source
+        self._max_concurrent_total = max(1, int(max_concurrent_total))
+        self._global_sem: asyncio.Semaphore | None = None
+        self._per_source_limit = max(1, int(max_concurrent_per_source))
         self._source_sems: dict[str, asyncio.Semaphore] = {}
+
+        # Dedicated single-owner event loop ("world-intel" thread), started lazily
+        self._owner_lock = threading.Lock()
+        self._owner_loop: asyncio.AbstractEventLoop | None = None
+        self._owner_thread: threading.Thread | None = None
 
         # Registered sources
         self.usgs = USGSSource()
@@ -239,22 +247,97 @@ class WorldIntelService:
         self._alert_task: asyncio.Task[None] | None = None
         self._seen_alert_ids: set[str] = set()
 
+    @property
+    def is_owner_running(self) -> bool:
+        t = self._owner_thread
+        lp = self._owner_loop
+        return t is not None and t.is_alive() and lp is not None and lp.is_running()
+
+    def _ensure_owner_loop(self) -> asyncio.AbstractEventLoop:
+        """Lazily start the dedicated 'world-intel' thread and persistent event loop."""
+        with self._owner_lock:
+            if (
+                self._owner_loop is not None
+                and self._owner_loop.is_running()
+                and self._owner_thread is not None
+                and self._owner_thread.is_alive()
+            ):
+                return self._owner_loop
+
+            loop = asyncio.new_event_loop()
+            ready = threading.Event()
+
+            def _runner() -> None:
+                asyncio.set_event_loop(loop)
+                ready.set()
+                try:
+                    loop.run_forever()
+                finally:
+                    try:
+                        loop.close()
+                    except Exception:
+                        pass
+
+            thread = threading.Thread(target=_runner, name="world-intel", daemon=True)
+            thread.start()
+            ready.wait(timeout=3.0)
+            self._owner_loop = loop
+            self._owner_thread = thread
+            return loop
+
+    def call(
+        self,
+        coro_factory: Callable[[], Awaitable[T]],
+        timeout: float | None = 30.0,
+    ) -> T:
+        """Synchronously execute an async factory on the dedicated 'world-intel' loop."""
+        loop = self._ensure_owner_loop()
+
+        async def _run() -> T:
+            return await coro_factory()
+
+        cfut = asyncio.run_coroutine_threadsafe(_run(), loop)
+        return cfut.result(timeout=timeout)
+
+    async def acall(
+        self,
+        coro_factory: Callable[[], Awaitable[T]],
+        timeout: float | None = 30.0,
+    ) -> T:
+        """Asynchronously execute an async factory on the dedicated 'world-intel' loop."""
+        loop = self._ensure_owner_loop()
+
+        async def _run() -> T:
+            return await coro_factory()
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+
+        if running is loop:
+            if timeout is not None:
+                return await asyncio.wait_for(_run(), timeout=timeout)
+            return await _run()
+
+        cfut = asyncio.run_coroutine_threadsafe(_run(), loop)
+        afut = asyncio.wrap_future(cfut)
+        if timeout is not None:
+            return await asyncio.wait_for(afut, timeout=timeout)
+        return await afut
+
+    def _get_global_sem(self) -> asyncio.Semaphore:
+        if self._global_sem is None:
+            self._global_sem = asyncio.Semaphore(self._max_concurrent_total)
+        return self._global_sem
+
     def _get_client(self) -> httpx.AsyncClient:
-        cur_loop = asyncio.get_running_loop()
-        if (
-            self._client is not None
-            and self._client is not self._external_client
-            and self._client_loop is not None
-            and self._client_loop is not cur_loop
-        ):
-            self._client = None
         if self._client is None:
             self._client = httpx.AsyncClient(
                 timeout=self._timeout,
                 follow_redirects=True,
                 headers=DEFAULT_HEADERS,
             )
-            self._client_loop = cur_loop
         return self._client
 
     def _source_sem(self, source_name: str) -> asyncio.Semaphore:
@@ -268,12 +351,13 @@ class WorldIntelService:
         """Execute a throttled HTTP GET with exponential backoff on 429 / 5xx."""
         client = self._get_client()
         s_sem = self._source_sem(source_name)
+        g_sem = self._get_global_sem()
         last_exc: Exception | None = None
 
         for attempt in range(self._max_retries + 1):
             try:
                 async with s_sem:
-                    async with self._global_sem:
+                    async with g_sem:
                         resp = await client.get(url, headers=DEFAULT_HEADERS)
                 if resp.status_code == 429 or 500 <= resp.status_code < 600:
                     last_exc = httpx.HTTPStatusError(
@@ -691,7 +775,7 @@ class WorldIntelService:
                 pass
             self._alert_task = None
 
-    async def aclose(self) -> None:
+    async def _shutdown_resources(self) -> None:
         await self.stop_background_alerts()
         if self._client is not None and self._client is not self._external_client:
             try:
@@ -699,7 +783,65 @@ class WorldIntelService:
             except RuntimeError:
                 pass
             self._client = None
-            self._client_loop = None
+        self.cache.flush()
+        self._global_sem = None
+        self._source_sems.clear()
+
+    def close(self, timeout: float = 3.0) -> None:
+        """Synchronously shut down the dedicated 'world-intel' loop and resources."""
+        with self._owner_lock:
+            loop = self._owner_loop
+            thread = self._owner_thread
+            self._owner_loop = None
+            self._owner_thread = None
+
+        if loop is not None and loop.is_running():
+            try:
+                fut = asyncio.run_coroutine_threadsafe(self._shutdown_resources(), loop)
+                fut.result(timeout=timeout)
+            except Exception:
+                pass
+            try:
+                loop.call_soon_threadsafe(loop.stop)
+            except Exception:
+                pass
+
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
+
+    async def aclose(self) -> None:
+        """Cleanly shut down httpx, flush snapshots, and stop the dedicated 'world-intel' loop."""
+        with self._owner_lock:
+            loop = self._owner_loop
+            thread = self._owner_thread
+            self._owner_loop = None
+            self._owner_thread = None
+
+        if loop is None:
+            await self._shutdown_resources()
+            return
+
+        if loop.is_running():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                await self._shutdown_resources()
+                loop.call_soon(loop.stop)
+            else:
+                try:
+                    cfut = asyncio.run_coroutine_threadsafe(self._shutdown_resources(), loop)
+                    await asyncio.wait_for(asyncio.wrap_future(cfut), timeout=3.0)
+                except Exception:
+                    pass
+                try:
+                    loop.call_soon_threadsafe(loop.stop)
+                except Exception:
+                    pass
+
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            await asyncio.to_thread(thread.join, 3.0)
 
 
 _DEFAULT_SERVICE: WorldIntelService | None = None

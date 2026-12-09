@@ -118,6 +118,28 @@ class WorldCache:
             pass
         return entry
 
+    def flush(self) -> None:
+        """Persist all current RAM cache entries to disk snapshots (best-effort)."""
+        for key, entry in list(self._mem.items()):
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                target = self._path_for(key)
+                tmp = target.with_suffix(".tmp")
+                tmp.write_text(
+                    json.dumps(
+                        {
+                            "updated_at": entry.updated_at,
+                            "source": entry.source,
+                            "data": entry.data,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                os.replace(tmp, target)
+            except Exception:
+                pass
+
     def clear_memory(self) -> None:
         """Clear RAM cache (disk snapshots remain intact)."""
         self._mem.clear()

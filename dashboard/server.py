@@ -1506,7 +1506,7 @@ class DashboardServer:
                     status_code=400,
                 )
             svc = self._get_world_intel()
-            data = await svc.get_layers(valid)
+            data = await svc.acall(lambda: svc.get_layers(valid))
             return JSONResponse(data)
 
         @app.get("/api/world/country/{iso2}")
@@ -1518,7 +1518,7 @@ class DashboardServer:
             if not code:
                 return JSONResponse({"error": "Invalid ISO2 country code"}, status_code=400)
             svc = self._get_world_intel()
-            brief = await svc.get_country_brief(code, native=native)
+            brief = await svc.acall(lambda: svc.get_country_brief(code, native=native))
             return JSONResponse(brief.to_dict())
 
         @app.get("/api/world/topic")
@@ -1529,7 +1529,7 @@ class DashboardServer:
             if not query or len(query) > 200:
                 return JSONResponse({"error": "Query parameter 'q' is required (1-200 chars)"}, status_code=400)
             svc = self._get_world_intel()
-            data = await svc.get_topic_news(query)
+            data = await svc.acall(lambda: svc.get_topic_news(query))
             return JSONResponse(data)
 
         return app

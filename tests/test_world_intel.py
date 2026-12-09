@@ -855,6 +855,117 @@ def test_g4_a_show_action_ws_focus_and_browser_fallback_and_next_validation():
         assert '"/globe?focus=CO"' in r.text
 
 
+def test_g4_1_single_owner_stress_3_loops_60_concurrent_requests(tmp_path):
+    """G4.1: 3 distinct loops/threads x 20 simultaneous requests -> 0 loop errors, global limit 4 respected."""
+    import concurrent.futures
+    import threading
+
+    in_flight = 0
+    max_observed = 0
+    seen_threads: set[str] = set()
+    lock = threading.Lock()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal in_flight, max_observed
+        with lock:
+            in_flight += 1
+            if in_flight > max_observed:
+                max_observed = in_flight
+            seen_threads.add(threading.current_thread().name)
+        await asyncio.sleep(0.02)
+        with lock:
+            in_flight -= 1
+        return httpx.Response(200, json={"ok": True, "url": str(request.url)})
+
+    # Let WorldIntelService create its own httpx.AsyncClient on the 'world-intel' loop
+    # by injecting a MockTransport via a thin subclass/override of _get_client.
+    svc = WorldIntelService(
+        cache_dir=tmp_path / "cache",
+        max_concurrent_total=4,
+        max_concurrent_per_source=1,
+    )
+
+    def _mock_get_client() -> httpx.AsyncClient:
+        if svc._client is None:
+            svc._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        return svc._client
+
+    svc._get_client = _mock_get_client  # type: ignore[method-assign]
+    assert not svc.is_owner_running  # lazy startup: not started before first request
+
+    errors: list[str] = []
+    results: list[int] = []
+    res_lock = threading.Lock()
+    barrier = threading.Barrier(3)
+
+    def run_async_loop_worker(worker_idx: int) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            async def _burst() -> None:
+                barrier.wait(timeout=5.0)
+                coros = [
+                    svc.acall(
+                        lambda s=f"src_{(worker_idx * 20 + i) % 6}", u=f"https://example.test/{worker_idx}/{i}": svc._http_get(s, u),
+                        timeout=15.0,
+                    )
+                    for i in range(20)
+                ]
+                resps = await asyncio.gather(*coros, return_exceptions=True)
+                with res_lock:
+                    for r in resps:
+                        if isinstance(r, BaseException):
+                            errors.append(f"w{worker_idx}: {type(r).__name__}: {r}")
+                        else:
+                            results.append(r.status_code)
+
+            loop.run_until_complete(_burst())
+        finally:
+            loop.close()
+
+    def run_sync_threads_worker() -> None:
+        barrier.wait(timeout=5.0)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+            futs = [
+                pool.submit(
+                    svc.call,
+                    lambda s=f"src_{(40 + i) % 6}", u=f"https://example.test/sync/{i}": svc._http_get(s, u),
+                    15.0,
+                )
+                for i in range(20)
+            ]
+            for f in concurrent.futures.as_completed(futs):
+                try:
+                    resp = f.result()
+                    with res_lock:
+                        results.append(resp.status_code)
+                except Exception as exc:
+                    with res_lock:
+                        errors.append(f"sync: {type(exc).__name__}: {exc}")
+
+    threads = [
+        threading.Thread(target=run_async_loop_worker, args=(0,)),
+        threading.Thread(target=run_async_loop_worker, args=(1,)),
+        threading.Thread(target=run_sync_threads_worker),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20.0)
+
+    assert not errors, f"Unexpected errors during stress test: {errors}"
+    assert len(results) == 60
+    assert all(code == 200 for code in results)
+    assert seen_threads == {"world-intel"}
+    assert 2 <= max_observed <= 4, f"Expected peak concurrency in [2, 4], got {max_observed}"
+    assert svc.is_owner_running
+
+    # Clean shutdown via aclose()
+    asyncio.run(svc.aclose())
+    assert not svc.is_owner_running
+
+
+
 
 
 

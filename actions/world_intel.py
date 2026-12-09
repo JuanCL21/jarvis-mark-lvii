@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import threading
 import webbrowser
 from datetime import datetime, timezone
 from typing import Any
@@ -27,41 +26,21 @@ from memory import config_manager
 MAX_VOICE_ITEMS = 5
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
-# Dedicated persistent background loop used when the dashboard server is not running,
-# so httpx.AsyncClient & asyncio.Semaphore stay bound to a single live event loop.
-_BG_LOOP: asyncio.AbstractEventLoop | None = None
-_BG_LOOP_LOCK = threading.Lock()
+def _run_service(svc: Any, coro_factory: Any, *, timeout: float = 20.0) -> Any:
+    """Execute a WorldIntelService coroutine factory on its dedicated 'world-intel' loop."""
+    call_fn = getattr(svc, "call", None)
+    if callable(call_fn):
+        return call_fn(coro_factory, timeout=timeout)
+    return asyncio.run(coro_factory())
 
 
-def _get_bg_loop() -> asyncio.AbstractEventLoop:
-    global _BG_LOOP
-    with _BG_LOOP_LOCK:
-        if _BG_LOOP is not None and _BG_LOOP.is_running():
-            return _BG_LOOP
-        loop = asyncio.new_event_loop()
-        ready = threading.Event()
-
-        def _runner() -> None:
-            asyncio.set_event_loop(loop)
-            ready.set()
-            loop.run_forever()
-
-        t = threading.Thread(target=_runner, name="world-intel-loop", daemon=True)
-        t.start()
-        ready.wait(timeout=2.0)
-        _BG_LOOP = loop
-        return loop
-
-
-def _run_coro(coro: Any, *, dashboard: Any = None, timeout: float = 20.0) -> Any:
-    """Execute an async coroutine safely from a sync tool handler."""
+def _run_dashboard_coro(coro: Any, *, dashboard: Any = None, timeout: float = 6.0) -> Any:
+    """Execute a DashboardServer coroutine on the dashboard's loop (or asyncio.run fallback)."""
     dash_loop = getattr(dashboard, "_loop", None) if dashboard is not None else None
     if dash_loop is not None and dash_loop.is_running():
         fut = asyncio.run_coroutine_threadsafe(coro, dash_loop)
         return fut.result(timeout=timeout)
-    loop = _get_bg_loop()
-    fut = asyncio.run_coroutine_threadsafe(coro, loop)
-    return fut.result(timeout=timeout)
+    return asyncio.run(coro)
 
 
 def _get_service(dashboard: Any = None) -> WorldIntelService:
@@ -178,7 +157,7 @@ def _handle_country_brief(
         return err
     assert iso2 is not None and name_es is not None
 
-    brief = _run_coro(svc.get_country_brief(iso2), dashboard=dashboard)
+    brief = _run_service(svc, lambda: svc.get_country_brief(iso2))
     data = brief.to_dict()
 
     voice_lines: list[str] = [f"{name_es} ({iso2}) · Hora local: {data['local_time']}"]
@@ -253,7 +232,7 @@ def _handle_economy(
             return_exceptions=True,
         )
 
-    res = _run_coro(_fetch_econ_fx(), dashboard=dashboard)
+    res = _run_service(svc, _fetch_econ_fx)
     econ, econ_meta = (
         ({"gdp": None, "inflation": None, "year": None}, {"stale": True, "age_seconds": None})
         if isinstance(res[0], BaseException)
@@ -311,7 +290,7 @@ def _handle_quakes(
             return err
         filter_iso2, filter_name = iso2, name_es
 
-    quakes, meta = _run_coro(svc.get_quakes(), dashboard=dashboard)
+    quakes, meta = _run_service(svc, lambda: svc.get_quakes())
     now = datetime.now(timezone.utc)
     cutoff_secs = max(1, int(hours)) * 3600.0
 
@@ -379,7 +358,7 @@ def _handle_disasters(
             return err
         filter_iso2, filter_name = iso2, name_es
 
-    disasters, meta = _run_coro(svc.get_disasters(), dashboard=dashboard)
+    disasters, meta = _run_service(svc, lambda: svc.get_disasters())
     if filter_iso2:
         from core.world_intel.geo import is_near_country
 
@@ -431,7 +410,7 @@ def _handle_topic(
     if not q:
         return outcome.ask("world_intel", "¿Sobre qué tema quieres buscar noticias?")
 
-    res = _run_coro(svc.get_topic_news(q), dashboard=dashboard)
+    res = _run_service(svc, lambda: svc.get_topic_news(q))
     articles = (res.get("articles") or [])[:MAX_VOICE_ITEMS]
     if not articles:
         msg = f"Sin noticias recientes sobre '{q}'."
@@ -484,7 +463,7 @@ def _handle_show(
     focused = False
     try:
         focused = bool(
-            _run_coro(dashboard.focus_globe(iso2=iso2, timeout=3.0), dashboard=dashboard, timeout=6.0)
+            _run_dashboard_coro(dashboard.focus_globe(iso2=iso2, timeout=3.0), dashboard=dashboard, timeout=6.0)
         )
     except Exception:
         focused = False

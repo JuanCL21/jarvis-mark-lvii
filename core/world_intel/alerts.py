@@ -459,60 +459,23 @@ class WorldAlertWatcher:
         return False
 
     def _run_loop(self) -> None:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            while not self._stop_event.is_set():
-                try:
-                    if not self._rules_fn():
-                        break
-                    loop.run_until_complete(self.check_once())
-                except Exception as exc:
-                    print(f"[WorldAlerts] Poll error: {exc}")
-                # Wake up every 15s to check stop_event or next due poll
-                self._stop_event.wait(timeout=15.0)
-        finally:
+        while not self._stop_event.is_set():
             try:
-                loop.close()
-            except Exception:
-                pass
+                if not self._rules_fn():
+                    break
+                self.check_once_sync()
+            except Exception as exc:
+                print(f"[WorldAlerts] Poll error: {exc}")
+            # Wake up every 15s to check stop_event or next due poll
+            self._stop_event.wait(timeout=15.0)
 
-    async def check_once(
+    def _process_events(
         self,
+        events: list[dict[str, Any]],
+        rules: list[dict[str, Any]],
         *,
         now: datetime | None = None,
-        now_mono: float | None = None,
-        force_all: bool = False,
     ) -> list[dict[str, Any]]:
-        """Run one pure-Python evaluation cycle; returns list of delivered alert records."""
-        rules = self._rules_fn()
-        if not rules:
-            return []
-
-        mono = time.monotonic() if now_mono is None else float(now_mono)
-        want_quakes = any(str(r.get("kind") or "").lower() == "quake" for r in rules)
-        want_disasters = any(str(r.get("kind") or "").lower() == "disaster" for r in rules)
-
-        due_quakes = want_quakes and (
-            force_all or self._last_quake_poll == 0.0 or (mono - self._last_quake_poll) >= self._quake_interval
-        )
-        due_disasters = want_disasters and (
-            force_all or self._last_disaster_poll == 0.0 or (mono - self._last_disaster_poll) >= self._disaster_interval
-        )
-        if not due_quakes and not due_disasters:
-            return []
-
-        svc = self._service_fn()
-        events: list[dict[str, Any]] = []
-        if due_quakes:
-            self._last_quake_poll = mono
-            q_list, _ = await svc.get_quakes()
-            events.extend(q_list)
-        if due_disasters:
-            self._last_disaster_poll = mono
-            d_list, _ = await svc.get_disasters()
-            events.extend(d_list)
-
         events = deduplicate_events(events)
         events.sort(key=lambda e: e.get("time", ""), reverse=True)
         quiet_now = is_quiet_hours(now=now, routines_file=self._routines_file)
@@ -577,6 +540,100 @@ class WorldAlertWatcher:
                 }
             )
         return delivered
+
+    def check_once_sync(
+        self,
+        *,
+        now: datetime | None = None,
+        now_mono: float | None = None,
+        force_all: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Run one pure-Python evaluation cycle synchronously via WorldIntelService.call()."""
+        rules = self._rules_fn()
+        if not rules:
+            return []
+
+        mono = time.monotonic() if now_mono is None else float(now_mono)
+        want_quakes = any(str(r.get("kind") or "").lower() == "quake" for r in rules)
+        want_disasters = any(str(r.get("kind") or "").lower() == "disaster" for r in rules)
+
+        due_quakes = want_quakes and (
+            force_all or self._last_quake_poll == 0.0 or (mono - self._last_quake_poll) >= self._quake_interval
+        )
+        due_disasters = want_disasters and (
+            force_all or self._last_disaster_poll == 0.0 or (mono - self._last_disaster_poll) >= self._disaster_interval
+        )
+        if not due_quakes and not due_disasters:
+            return []
+
+        svc = self._service_fn()
+        call_fn = getattr(svc, "call", None)
+        events: list[dict[str, Any]] = []
+        if due_quakes:
+            self._last_quake_poll = mono
+            q_list, _ = (
+                call_fn(lambda: svc.get_quakes(), timeout=20.0)
+                if callable(call_fn)
+                else asyncio.run(svc.get_quakes())
+            )
+            events.extend(q_list)
+        if due_disasters:
+            self._last_disaster_poll = mono
+            d_list, _ = (
+                call_fn(lambda: svc.get_disasters(), timeout=20.0)
+                if callable(call_fn)
+                else asyncio.run(svc.get_disasters())
+            )
+            events.extend(d_list)
+
+        return self._process_events(events, rules, now=now)
+
+    async def check_once(
+        self,
+        *,
+        now: datetime | None = None,
+        now_mono: float | None = None,
+        force_all: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Run one pure-Python evaluation cycle asynchronously (uses svc.acall when available)."""
+        rules = self._rules_fn()
+        if not rules:
+            return []
+
+        mono = time.monotonic() if now_mono is None else float(now_mono)
+        want_quakes = any(str(r.get("kind") or "").lower() == "quake" for r in rules)
+        want_disasters = any(str(r.get("kind") or "").lower() == "disaster" for r in rules)
+
+        due_quakes = want_quakes and (
+            force_all or self._last_quake_poll == 0.0 or (mono - self._last_quake_poll) >= self._quake_interval
+        )
+        due_disasters = want_disasters and (
+            force_all or self._last_disaster_poll == 0.0 or (mono - self._last_disaster_poll) >= self._disaster_interval
+        )
+        if not due_quakes and not due_disasters:
+            return []
+
+        svc = self._service_fn()
+        acall_fn = getattr(svc, "acall", None)
+        events: list[dict[str, Any]] = []
+        if due_quakes:
+            self._last_quake_poll = mono
+            q_list, _ = (
+                await acall_fn(lambda: svc.get_quakes(), timeout=20.0)
+                if callable(acall_fn)
+                else await svc.get_quakes()
+            )
+            events.extend(q_list)
+        if due_disasters:
+            self._last_disaster_poll = mono
+            d_list, _ = (
+                await acall_fn(lambda: svc.get_disasters(), timeout=20.0)
+                if callable(acall_fn)
+                else await svc.get_disasters()
+            )
+            events.extend(d_list)
+
+        return self._process_events(events, rules, now=now)
 
 
 _WATCHER_LOCK = threading.Lock()
