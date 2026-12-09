@@ -31,7 +31,7 @@ from gui.theme import (
     qcol,
 )
 
-from gui.style import hud_font
+from gui.style import btn_css, hud_font
 
 
 class SetupOverlay(QWidget):
@@ -731,6 +731,7 @@ class AudioDeviceOverlay(_HudOverlay):
     # thread and the worker must not touch them even to pass them along.
     _level_seen = pyqtSignal(int)          # 0-100, while recording
     _test_result = pyqtSignal(str, bool)   # sentence, was it good
+    _devices_loaded = pyqtSignal(list, list)  # async device enumeration (never block Qt thread)
 
     _OW = 460
 
@@ -787,19 +788,15 @@ class AudioDeviceOverlay(_HudOverlay):
             box.setFont(hud_font(9))
             box.setFixedHeight(30)
             box.setStyleSheet(_combo_css)
-            # The list is served from a cache warmed on a background thread at
-            # startup, so opening this panel never blocks the Qt thread on the
-            # host audio API.
+            # Populate immediately with default (and saved choice if any); full
+            # host audio API enumeration runs on a worker thread so opening this
+            # overlay never freezes the Qt UI thread (E4).
             box.addItem(DEFAULT_LABEL, "")
-            for name in list_devices(kind):
-                box.addItem(name, name)
-            idx = box.findData(current) if current else 0
-            box.setCurrentIndex(idx if idx >= 0 else 0)
-            if current and idx < 0:
-                # Saved device is not plugged in right now. Show it rather than
-                # silently resetting the user's choice to default.
-                box.addItem(f"{current}  (not connected)", current)
-                box.setCurrentIndex(box.count() - 1)
+            if current:
+                box.addItem(current, current)
+                box.setCurrentIndex(1)
+            else:
+                box.setCurrentIndex(0)
 
             # THE ONE CHECK THE STARTUP PROBE CANNOT MAKE.
             #
@@ -856,12 +853,31 @@ class AudioDeviceOverlay(_HudOverlay):
         self._active = None                # (button, label, meter)
         self._level_seen.connect(self._on_level)
         self._test_result.connect(self._on_result)
+        self._devices_loaded.connect(self._on_devices_loaded)
 
+        self._saved_in = get_input_device()
+        self._saved_out = get_output_device()
         self._in_box  = _row("MICROPHONE — what JARVIS hears you with",
-                             "input", get_input_device())
+                             "input", self._saved_in)
         lay.addSpacing(4)
         self._out_box = _row("SPEAKERS — what JARVIS talks through",
-                             "output", get_output_device())
+                             "output", self._saved_out)
+
+        def _load_devices_bg():
+            try:
+                ins = list(list_devices("input"))
+            except Exception:
+                ins = []
+            try:
+                outs = list(list_devices("output"))
+            except Exception:
+                outs = []
+            try:
+                self._devices_loaded.emit(ins, outs)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_load_devices_bg, daemon=True, name="audio-list-load").start()
 
         # ── Output volume, beside the output device ──────────────────────────
         #
@@ -949,6 +965,25 @@ class AudioDeviceOverlay(_HudOverlay):
         cancel.clicked.connect(self.hide)
         row.addWidget(cancel)
         lay.addLayout(row)
+
+    def _on_devices_loaded(self, ins: list, outs: list) -> None:
+        from core.audio_devices import DEFAULT_LABEL
+
+        for box, items, current in (
+            (self._in_box, ins, self._saved_in),
+            (self._out_box, outs, self._saved_out),
+        ):
+            box.blockSignals(True)
+            box.clear()
+            box.addItem(DEFAULT_LABEL, "")
+            for name in items:
+                box.addItem(name, name)
+            idx = box.findData(current) if current else 0
+            box.setCurrentIndex(idx if idx >= 0 else 0)
+            if current and idx < 0:
+                box.addItem(f"{current}  (not connected)", current)
+                box.setCurrentIndex(box.count() - 1)
+            box.blockSignals(False)
 
     def _apply_volume(self):
         """Set the system output volume from the slider, off the Qt thread.
@@ -1638,6 +1673,7 @@ class RemoteKeyOverlay(QWidget):
 
     closed = pyqtSignal()
     _connected_sig = pyqtSignal()
+    _firewall_checked = pyqtSignal(list)
 
     _OW, _OH = 400, 465
 
@@ -1713,20 +1749,23 @@ class RemoteKeyOverlay(QWidget):
         if bind_error:
             lay.addWidget(_lbl("⚠  " + bind_error, 8, color="#f4b942"))
 
-        try:
-            from dashboard.server import blocking_firewall_rules
-            _blocked = blocking_firewall_rules()
-        except Exception:
-            _blocked = []
-        if _blocked:
-            warn = _lbl(
-                "⚠  Windows is blocking incoming connections to this copy of "
-                "Python, so your phone cannot reach this page. Restart JARVIS "
-                "and accept the Windows prompt, or remove the rules named "
-                + ", ".join(sorted({n for n, _ in _blocked}))
-                + " under Windows Defender Firewall → Inbound Rules.",
-                8, color="#f4b942")
-            lay.addWidget(warn)
+        self._fw_warn = _lbl("", 8, color="#f4b942")
+        self._fw_warn.hide()
+        lay.addWidget(self._fw_warn)
+        self._firewall_checked.connect(self._on_firewall_checked)
+
+        def _check_fw_bg():
+            try:
+                from dashboard.server import blocking_firewall_rules
+                blocked = list(blocking_firewall_rules() or [])
+            except Exception:
+                blocked = []
+            try:
+                self._firewall_checked.emit(blocked)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_check_fw_bg, daemon=True, name="remote-fw-check").start()
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
@@ -1895,6 +1934,18 @@ class RemoteKeyOverlay(QWidget):
                 )
                 self._ctimer.start(1000)
                 self._tick()
+
+    def _on_firewall_checked(self, blocked: list) -> None:
+        if not blocked:
+            return
+        self._fw_warn.setText(
+            "⚠  Windows is blocking incoming connections to this copy of "
+            "Python, so your phone cannot reach this page. Restart JARVIS "
+            "and accept the Windows prompt, or remove the rules named "
+            + ", ".join(sorted({n for n, _ in blocked}))
+            + " under Windows Defender Firewall → Inbound Rules."
+        )
+        self._fw_warn.show()
 
     def _do_close(self):
         self._ctimer.stop()
