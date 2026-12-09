@@ -49,6 +49,71 @@ pyautogui = LazyModule("pyautogui")
 
 _SYSTEM = platform.system()          # "Windows" | "Darwin" | "Linux"
 
+_ALLOWED_WEB_SCHEMES = frozenset({"http", "https"})
+# Internal scheme whitelist: only trusted internal callers may open these.
+_INTERNAL_SCHEME_WHITELIST: dict[str, frozenset[str]] = {
+    "computer_settings": frozenset({"ms-settings"}),
+}
+
+
+def _detect_uri_scheme(value: str) -> str | None:
+    """Return lowercase URI scheme if ``value`` looks like a URI (e.g.
+    ``https://...``, ``file:///...``, ``ms-settings:display``, ``javascript:...``),
+    or ``None`` for plain app names and single-letter Windows drive paths.
+    """
+    s = (value or "").strip()
+    if "://" in s:
+        return s.split("://", 1)[0].strip().lower()
+    if ":" not in s:
+        return None
+    scheme, _, _rest = s.partition(":")
+    if len(scheme) <= 1:
+        return None
+    if not scheme[0].isalpha():
+        return None
+    if all(c.isalnum() or c in "+.-" for c in scheme):
+        return scheme.lower()
+    return None
+
+
+def _is_uri_allowed(value: str, internal_caller: str | None = None) -> tuple[bool, str | None]:
+    """Check whether ``value`` is an allowed URI scheme.
+
+    Returns ``(True, None)`` when ``value`` is not a URI or uses ``http``/``https``
+    (or an internally whitelisted scheme for ``internal_caller``).
+    Returns ``(False, reason)`` when ``value`` uses a disallowed URI scheme.
+    """
+    s = (value or "").strip()
+    if s.startswith(("\\\\", "//")):
+        return False, "UNC and network paths are not allowed"
+    scheme = _detect_uri_scheme(s)
+    if scheme is None:
+        return True, None
+    if scheme in _ALLOWED_WEB_SCHEMES:
+        return True, None
+    if internal_caller and scheme in _INTERNAL_SCHEME_WHITELIST.get(internal_caller, frozenset()):
+        return True, None
+    return False, (
+        f"Blocked URI scheme '{scheme}:'. Only http/https web URLs are allowed."
+    )
+
+
+def launch_internal_uri(uri: str, *, caller: str) -> bool:
+    """Open an internally whitelisted URI (e.g. ``ms-settings:`` from
+    ``computer_settings``). Rejects any scheme not whitelisted for ``caller``.
+    """
+    allowed, _reason = _is_uri_allowed(uri, internal_caller=caller)
+    if not allowed:
+        return False
+    if _SYSTEM == "Windows":
+        try:
+            os.startfile(uri)  # noqa: S606
+            return True
+        except Exception as exc:
+            print(f"[open_app] internal startfile failed for {uri!r}: {exc}")
+            return False
+    return False
+
 # How long to keep watching for the application to appear. Chosen from the two
 # ends of the range rather than the middle: a text editor is up in a fraction
 # of a second, a game launcher can take ten, and a limit that suits the first
@@ -89,7 +154,7 @@ def _desktop_search(app_name: str) -> bool:
         return False
 
 
-def _launch_windows(app_name: str) -> bool:
+def _launch_windows(app_name: str, *, internal_caller: str | None = None) -> bool:
     """-> was a launch REQUESTED successfully. Never 'did it open'.
 
     Three routes, none of them a shell:
@@ -97,11 +162,26 @@ def _launch_windows(app_name: str) -> bool:
       1. an executable on PATH, started as a one-element argument vector. The
          old code passed the raw string with shell=True, which is what let
          "notepad.exe & whoami" run two things.
-      2. a URI scheme such as `ms-settings:` — handed to the OS handler with
-         os.startfile, which is what the shell would have called anyway,
-         without a command line for anything to be appended to.
+      2. an allowed web URL (`http://` / `https://`) — or an internally
+         whitelisted URI scheme (such as `ms-settings:` when called from
+         `computer_settings`) — handed to the OS handler via os.startfile.
+         Any other URI scheme is rejected and never falls through to search.
       3. the Start Menu, typed like a person would.
     """
+    allowed, reason = _is_uri_allowed(app_name, internal_caller=internal_caller)
+    if not allowed:
+        print(f"[open_app] {reason} ({app_name!r})")
+        return False
+
+    scheme = _detect_uri_scheme(app_name)
+    if scheme is not None:
+        try:
+            os.startfile(app_name)               # noqa: S606 — validated scheme, no shell
+            return True
+        except Exception as exc:
+            print(f"[open_app] startfile failed for {app_name!r}: {exc}")
+            return False
+
     resolved = shutil.which(app_name)
     if resolved:
         try:
@@ -113,17 +193,6 @@ def _launch_windows(app_name: str) -> bool:
             return True
         except Exception as exc:
             print(f"[open_app] Popen failed for {resolved!r}: {exc}")
-
-    # A scheme, not a path: "ms-settings:", "spotify:", "steam://run/...".
-    # Checked before ":" appears anywhere else — a Windows path has one too,
-    # at index 1, and that is a file, not a scheme.
-    scheme, _, rest = app_name.partition(":")
-    if rest and scheme and scheme.isalnum() and len(scheme) > 1:
-        try:
-            os.startfile(app_name)               # noqa: S606 — no shell involved
-            return True
-        except Exception as exc:
-            print(f"[open_app] startfile failed for {app_name!r}: {exc}")
 
     return _desktop_search(app_name)
 
@@ -292,6 +361,10 @@ def open_app(parameters=None, response=None, player=None,
     spoken = ((parameters or {}).get("app_name") or "").strip()
     if not spoken:
         return outcome.failed("open_app", "no application name was given")
+
+    allowed, reason = _is_uri_allowed(spoken)
+    if not allowed:
+        return outcome.failed("open_app", reason or "blocked URI scheme", app=spoken)
 
     if _SYSTEM not in _LAUNCHERS:
         return outcome.failed(

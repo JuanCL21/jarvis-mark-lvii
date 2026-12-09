@@ -81,13 +81,55 @@ def _load_playwright() -> None:
     PlaywrightTimeout = _timeout
 
 
+import urllib.parse
+
 _OS = platform.system()   # "Windows" | "Darwin" | "Linux"
+
+_ALLOWED_WEB_SCHEMES = frozenset({"http", "https"})
+
+
+def _extract_uri_scheme(raw: str) -> Optional[str]:
+    """Return lowercase URI scheme if ``raw`` starts with a scheme (e.g. ``file:``,
+    ``javascript:``, ``ms-settings:``, ``https://``), or ``None`` for bare domains
+    and ``host:port`` forms.
+    """
+    if "://" in raw:
+        return raw.split("://", 1)[0].strip().lower()
+    if ":" not in raw:
+        return None
+    before, _, after = raw.partition(":")
+    # Windows drive letter (C:\...) is not a web scheme, handled separately
+    if len(before) == 1 and before.isalpha():
+        return None
+    if not before or not before[0].isalpha():
+        return None
+    if not all(c.isalnum() or c in "+.-" for c in before):
+        return None
+    # Distinguish host:port (e.g. localhost:8080/path) from scheme:opaque
+    first_seg = after.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if first_seg.isdigit():
+        return None
+    return before.lower()
+
+
+def _validate_web_url(url: str) -> str:
+    """Validate that ``url`` uses only http/https. Raises ValueError otherwise."""
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in _ALLOWED_WEB_SCHEMES or not parsed.netloc:
+        raise ValueError(
+            f"Unsupported or unsafe URL scheme {scheme!r}; only http and https are allowed."
+        )
+    return url
+
 
 def _normalize_url(url: str) -> str:
     """
     Bare words like "instagram" → "https://instagram.com"
     Domains like "instagram.com" → "https://instagram.com"
-    Full URLs pass through unchanged.
+    Full http/https URLs pass through unchanged.
+    Any other URI scheme (file:, javascript:, ms-settings:, ms-msdt:, data:,
+    UNC paths, Windows drive paths) raises ValueError.
     """
     url = url.strip()
     # Trailing sentence punctuation is never part of an address, and it arrives
@@ -97,13 +139,26 @@ def _normalize_url(url: str) -> str:
     # site in every language.
     url = url.rstrip(".,;:!?'\"")
     if not url:
-        return "about:blank"
-    if "://" in url:
-        return url
+        return ""
+    if url.startswith(("\\\\", "//")):
+        raise ValueError("UNC or scheme-relative paths are not allowed as web URLs.")
+    if len(url) >= 2 and url[0].isalpha() and url[1] == ":":
+        raise ValueError("Local file paths are not allowed as web URLs.")
+
+    scheme = _extract_uri_scheme(url)
+    if scheme is not None:
+        if scheme not in _ALLOWED_WEB_SCHEMES:
+            raise ValueError(
+                f"Blocked URL scheme {scheme!r}; only http and https are allowed."
+            )
+        return _validate_web_url(url)
+
     # No dot at all → assume .com  (e.g. "instagram" → "instagram.com")
-    if "." not in url:
+    # Preserve localhost[:port] without appending .com
+    host_part = url.split("/", 1)[0].split(":", 1)[0].lower()
+    if "." not in url and host_part != "localhost":
         url = url + ".com"
-    return "https://" + url
+    return _validate_web_url("https://" + url)
 
 
 def _user_agent() -> str:
@@ -510,9 +565,20 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
     session restore) — exactly as if the user had opened it themselves.
     Works on all three of Windows / macOS / Linux.
     """
-    url = _normalize_url(url) if url and url.strip() else ""
+    if url and url.strip():
+        try:
+            url = _normalize_url(url)
+        except ValueError as exc:
+            return outcome.failed("browser_control", str(exc), url=url)
+    else:
+        url = ""
     if url == "about:blank":
         url = ""
+    if url:
+        try:
+            _validate_web_url(url)
+        except ValueError as exc:
+            return outcome.failed("browser_control", str(exc), url=url)
 
     name = None
     if browser_name:
@@ -557,6 +623,11 @@ def _open_native(url: str, browser_name: Optional[str]) -> str:
             "no browser was found and no address was given to open")
 
     # Default browser via the OS — exactly like the user clicking a link.
+    try:
+        _validate_web_url(url)
+    except ValueError as exc:
+        return outcome.failed("browser_control", str(exc), url=url)
+
     try:
         if _OS == "Windows":
             os.startfile(url)                       # ShellExecute → default browser
@@ -1232,6 +1303,8 @@ def browser_control(
                     result = sess.run(sess.go_to(params.get("url", "")))
             except concurrent.futures.TimeoutError:
                 result = f"Browser action '{action}' timed out (60s)."
+            except ValueError as e:
+                result = outcome.failed("browser_control", str(e))
             except Exception as e:
                 result = f"Browser error ({action}): {e}"
             _log(player, result)

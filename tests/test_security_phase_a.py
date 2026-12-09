@@ -331,3 +331,78 @@ def test_a1_5_untrusted_wrapping_across_five_actions(tmp_path):
 
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+#  A1.6 — URL scheme allowlisting in browser_control & open_app
+# ─────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("bad_url", [
+    "file:///C:/Windows/System32/calc.exe",
+    "javascript:alert(1)",
+    "ms-msdt:/id PCWDiagnostic /skip force",
+    "ms-settings:windowsupdate",
+    "data:text/html,<script>alert(1)</script>",
+    "smb://evil.local/share/payload.exe",
+    r"\\evil.local\share\payload.exe",
+    r"C:\Windows\System32\calc.exe",
+])
+def test_a1_6_browser_control_rejects_non_http_schemes(bad_url):
+    import actions.browser_control as bc
+
+    with pytest.raises(ValueError):
+        bc._normalize_url(bad_url)
+
+    with patch.object(bc.os, "startfile", create=True) as m_start, \
+         patch.object(bc.subprocess, "Popen") as m_popen, \
+         patch.object(bc.subprocess, "run") as m_run:
+        res = bc.browser_control({"action": "go_to", "url": bad_url})
+    assert "status=failed" in res
+    m_start.assert_not_called()
+    m_popen.assert_not_called()
+    m_run.assert_not_called()
+
+
+def test_a1_6_browser_control_allows_http_and_bare_domains():
+    import actions.browser_control as bc
+
+    assert bc._normalize_url("https://example.com/a?b=1") == "https://example.com/a?b=1"
+    assert bc._normalize_url("http://localhost:8080/health") == "http://localhost:8080/health"
+    assert bc._normalize_url("example.com") == "https://example.com"
+    assert bc._normalize_url("wikipedia") == "https://wikipedia.com"
+
+
+@pytest.mark.parametrize("bad_uri", [
+    "file:///C:/Windows/System32/calc.exe",
+    "javascript:alert(1)",
+    "ms-msdt:/id PCWDiagnostic",
+    "ms-settings:display",
+    "search-ms:query=passwords",
+    r"\\evil.local\share\run.exe",
+])
+def test_a1_6_open_app_rejects_disallowed_schemes(bad_uri):
+    import actions.open_app as oa
+
+    with patch.object(oa.os, "startfile", create=True) as m_start, \
+         patch.object(oa, "_desktop_search") as m_search:
+        res = oa.open_app({"app_name": bad_uri})
+        ok_win = oa._launch_windows(bad_uri)
+
+    assert "status=failed" in res
+    assert ok_win is False
+    m_start.assert_not_called()
+    m_search.assert_not_called()
+
+
+def test_a1_6_open_app_allows_http_and_internal_ms_settings():
+    import actions.open_app as oa
+
+    with patch.object(oa.os, "startfile", create=True) as m_start:
+        assert oa._launch_windows("https://example.com") is True
+        m_start.assert_called_with("https://example.com")
+
+    with patch.object(oa.os, "startfile", create=True) as m_start:
+        # Rejected for unknown caller
+        assert oa.launch_internal_uri("ms-settings:display", caller="untrusted") is False
+        m_start.assert_not_called()
+        # Allowed ONLY for computer_settings
+        assert oa.launch_internal_uri("ms-settings:display", caller="computer_settings") is True
+        m_start.assert_called_once_with("ms-settings:display")
