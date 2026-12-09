@@ -130,6 +130,20 @@
       pointer-events:none; white-space:nowrap;
     }
     #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+
+    /* ── ENCRYPTION ERROR BANNER ── */
+    #enc-error {
+      display: none;
+      flex-shrink: 0;
+      padding: 10px 16px;
+      background: rgba(239,68,68,0.16);
+      border-bottom: 1px solid rgba(239,68,68,0.45);
+      color: #fca5a5;
+      font-size: 13px;
+      font-weight: 600;
+      text-align: center;
+    }
+    #enc-error.show { display: block; }
   </style>
 </head>
 <body>
@@ -141,6 +155,7 @@
     <div class="spacer"></div>
     <div class="url">__IP__:__PORT__</div>
   </header>
+  <div id="enc-error" role="alert"></div>
   <main id="feed"></main>
   <footer>
     <input id="inp" placeholder="Send a command to JARVIS…" autocomplete="off">
@@ -221,21 +236,50 @@
       } catch { return null; }
     }
 
+    const _ENC_ERROR_MSG = 'No se puede cifrar: abre el panel por HTTPS';
     let _encReady  = false;
     const encBadge = document.getElementById('enc');
+    const encErrEl = document.getElementById('enc-error');
     encBadge.textContent = 'AES-GCM';
+
+    function showEncError(msg) {
+      const text = msg || _ENC_ERROR_MSG;
+      if (encErrEl) {
+        encErrEl.textContent = text;
+        encErrEl.classList.add('show');
+      }
+      if (typeof sys === 'function') sys(text);
+      if (typeof toast === 'function') toast(text);
+    }
+
     // Deriving the key is PBKDF2 over 200k rounds, so it is awaited rather than
     // done inline — on a phone that is a few hundred milliseconds, and blocking
     // the parse for it would stall the whole page.
-    (async () => {
+    const _cryptoInitPromise = (async () => {
       _encReady = _sessionKey ? await _initCrypto(_sessionKey) : false;
       if (_encReady) {
         encBadge.className = 'enc-badge on';
       } else {
         encBadge.className = 'enc-badge off';
         encBadge.textContent = 'NO ENC';
+        showEncError(_ENC_ERROR_MSG);
       }
+      return _encReady;
     })();
+
+    async function _encryptOrError(plaintext) {
+      await _cryptoInitPromise;
+      if (!window.crypto || !crypto.subtle || !_encReady) {
+        showEncError(_ENC_ERROR_MSG);
+        return null;
+      }
+      const enc = await _encrypt(plaintext);
+      if (!enc) {
+        showEncError(_ENC_ERROR_MSG);
+        return null;
+      }
+      return enc;
+    }
 
     // ── WebSocket ─────────────────────────────────────────────────────────────
     const feed  = document.getElementById('feed');
@@ -256,6 +300,7 @@
       if (m.type === 'status')        setStatus(m.state);
       if (m.type === 'wake')          sys('Wake word detected — connecting…');
       if (m.type === 'sys')           sys(m.text);
+      if (m.type === 'error')         showEncError(m.error || _ENC_ERROR_MSG);
       if (m.type === 'file_received') _onFileReceived(m);
     };
 
@@ -409,19 +454,42 @@
     });
 
     // ── Commands ──────────────────────────────────────────────────────────────
+    async function sendWsCommand(txt) {
+      const enc = await _encryptOrError(txt);
+      if (!enc) return false;
+      if (ws.readyState !== 1) {
+        showEncError('Sin conexión WebSocket con JARVIS.');
+        return false;
+      }
+      ws.send(JSON.stringify({ type: 'command', enc }));
+      return true;
+    }
+
     async function doSend() {
       const inp = document.getElementById('inp');
       const txt = inp.value.trim();
       if (!txt) return;
+      const enc = await _encryptOrError(txt);
+      if (!enc) return;
       inp.value = '';
       append('user', txt);
-      const enc  = await _encrypt(txt);
-      const body = enc ? { enc } : { text: txt };
-      _authFetch('/api/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
+      try {
+        const res = await _authFetch('/api/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enc })
+        });
+        if (!res.ok) {
+          let errMsg = `Error enviando comando (${res.status})`;
+          try {
+            const data = await res.json();
+            if (data && data.error) errMsg = data.error;
+          } catch {}
+          showEncError(errMsg);
+        }
+      } catch {
+        showEncError('No se pudo enviar el comando al servidor.');
+      }
     }
 
     function doWake() {

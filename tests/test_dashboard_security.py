@@ -209,3 +209,21 @@ def test_a1_8_device_login_throttles_and_expires_after_30_days():
     ]
     assert statuses[:5] == [401] * 5
     assert statuses[5] == 429
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ7 — dashboard/static/app.html strictly sends "enc" & shows HTTPS error
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj7_app_html_requires_encryption_and_shows_visible_error():
+    html = (ds.BASE_DIR / "dashboard" / "static" / "app.html").read_text(encoding="utf-8")
+
+    # Visible error element and exact Spanish message when crypto.subtle / encryption fails
+    assert 'id="enc-error"' in html
+    assert "No se puede cifrar: abre el panel por HTTPS" in html
+
+    # No plaintext command fallback anywhere in app.html
+    assert "{ text: txt }" not in html
+    assert "body: JSON.stringify({ enc })" in html
+    assert "ws.send(JSON.stringify({ type: 'command', enc }))" in html
+    assert "await _encryptOrError(txt)" in html
