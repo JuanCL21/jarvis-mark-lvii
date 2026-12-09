@@ -17,17 +17,86 @@
   <div id="globe-app">
     <div id="globe-stage" aria-label="Globo terráqueo interactivo 3D"></div>
 
-    <!-- Top-left HUD readout -->
-    <header class="hud-top-left">
+    <!-- Top-left HUD: Brand, Search, Layers & Legend -->
+    <aside class="hud-left">
       <div class="brand-pill">
         <span class="brand-dot"></span>
         <span class="brand-title">JARVIS · WORLD INTEL</span>
       </div>
+
       <div class="hover-pill" id="hover-readout">
         <span class="pulse-dot"></span>
         <span id="hover-name">EN ESPERA DE ENTRADA…</span>
       </div>
-    </header>
+
+      <!-- Country Search (NFD + Autocomplete) -->
+      <div class="search-box">
+        <input
+          type="text"
+          id="country-search"
+          class="search-input"
+          placeholder="Buscar país..."
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Buscar país"
+        />
+        <div class="search-dropdown hidden" id="search-dropdown" role="listbox"></div>
+      </div>
+
+      <!-- Layers & Legend panel -->
+      <section class="layers-panel" aria-label="Capas de inteligencia">
+        <div class="layers-header">CAPAS EN VIVO</div>
+
+        <label class="layer-row">
+          <span class="layer-toggle-wrap">
+            <input type="checkbox" id="toggle-quakes" checked />
+            <span class="layer-label">Sismos</span>
+            <span class="layer-count" id="quakes-count">0</span>
+          </span>
+          <span class="layer-meta">
+            <span class="layer-age" id="quakes-age">—</span>
+            <span class="stale-badge hidden" id="quakes-stale">STALE</span>
+          </span>
+        </label>
+
+        <label class="layer-row">
+          <span class="layer-toggle-wrap">
+            <input type="checkbox" id="toggle-disasters" checked />
+            <span class="layer-label">Desastres</span>
+            <span class="layer-count" id="disasters-count">0</span>
+          </span>
+          <span class="layer-meta">
+            <span class="layer-age" id="disasters-age">—</span>
+            <span class="stale-badge hidden" id="disasters-stale">STALE</span>
+          </span>
+        </label>
+
+        <div class="legend-block">
+          <div class="legend-row">
+            <span class="legend-title">Profundidad:</span>
+            <span class="swatch"><i class="dot dot-shallow"></i>&lt;70km</span>
+            <span class="swatch"><i class="dot dot-interm"></i>70-300</span>
+            <span class="swatch"><i class="dot dot-deep"></i>&gt;300km</span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-title">GDACS:</span>
+            <span class="swatch"><i class="dot dot-green"></i>Verde</span>
+            <span class="swatch"><i class="dot dot-orange"></i>Naranja</span>
+            <span class="swatch"><i class="dot dot-red"></i>Rojo</span>
+          </div>
+          <div class="legend-icons">EQ Sismo · TC Ciclón · FL Inund. · VO Volcán · WF Fuego · DR Sequía</div>
+        </div>
+      </section>
+
+      <!-- Collapsible Countries List -->
+      <section class="countries-panel collapsed" id="countries-panel" aria-label="Lista de países">
+        <button type="button" class="countries-toggle" id="btn-toggle-countries">
+          <span id="countries-toggle-label">PAÍSES (177)</span>
+          <span id="countries-toggle-arrow">▸</span>
+        </button>
+        <ul class="countries-list" id="countries-list"></ul>
+      </section>
+    </aside>
 
     <!-- Top-right HUD actions -->
     <div class="hud-top-right">
@@ -35,31 +104,99 @@
       <a class="hud-btn hud-link" href="/" title="Volver al panel principal">PANEL</a>
     </div>
 
-    <!-- Minimal G2 Country Card (name_es, local time, Unicode flag) -->
-    <aside class="country-card hidden" id="country-card" aria-live="polite">
-      <div class="country-card-head">
-        <div class="country-card-title-wrap">
-          <span class="country-flag" id="country-flag" aria-hidden="true"></span>
-          <div>
+    <!-- Full G3 Country Intelligence Panel -->
+    <aside class="detail-panel hidden" id="country-card" aria-live="polite">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <div class="flag-wrap" id="country-flag-wrap"></div>
+          <div class="panel-title-text">
             <h2 class="country-name" id="country-name">—</h2>
-            <span class="country-iso" id="country-iso">—</span>
+            <div class="panel-sub-row">
+              <span class="country-iso" id="country-iso">—</span>
+              <span class="clock-value" id="country-clock">--:--</span>
+            </div>
           </div>
         </div>
         <button type="button" class="card-close" id="btn-close-card" aria-label="Cerrar">&times;</button>
       </div>
-      <div class="country-card-body">
-        <div class="clock-row">
-          <span class="clock-label">HORA LOCAL</span>
-          <span class="clock-value" id="country-clock">--:--</span>
+
+      <div class="panel-scroll" id="country-panel-body">
+        <!-- Macro & FX metrics -->
+        <div class="metrics-grid" id="country-metrics">
+          <div class="metric-box">
+            <span class="metric-label">PIB</span>
+            <span class="metric-val" id="metric-gdp">—</span>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">INFLACIÓN</span>
+            <span class="metric-val" id="metric-cpi">—</span>
+          </div>
+          <div class="metric-box metric-wide">
+            <span class="metric-label">DIVISA VS USD</span>
+            <span class="metric-val" id="metric-fx">—</span>
+            <span class="metric-sub" id="metric-fx-attr"></span>
+          </div>
+        </div>
+
+        <!-- Nearby events (< 500 km) -->
+        <div class="panel-section" id="nearby-section">
+          <div class="section-head">EVENTOS CERCANOS (&lt; 500 KM)</div>
+          <div class="nearby-list" id="nearby-list"></div>
+        </div>
+
+        <!-- News section + TTS + Native toggle -->
+        <div class="panel-section">
+          <div class="section-head-row">
+            <span class="section-head">NOTICIAS RECIENTES</span>
+            <div class="news-controls">
+              <button type="button" class="mini-btn" id="btn-native-news">Ver en idioma local</button>
+              <button type="button" class="mini-btn mini-btn-accent" id="btn-speak-news">Escuchar</button>
+            </div>
+          </div>
+          <div class="news-list" id="country-news-list"></div>
         </div>
       </div>
     </aside>
 
-    <!-- Bottom status bar -->
+    <!-- Marker Detail Panel (mutually exclusive with country card) -->
+    <aside class="detail-panel marker-panel hidden" id="marker-card" aria-live="polite">
+      <div class="panel-head">
+        <div class="panel-title-wrap">
+          <span class="marker-badge" id="marker-badge">SISMO</span>
+          <div class="panel-title-text">
+            <h2 class="country-name" id="marker-title">—</h2>
+            <span class="country-iso" id="marker-time">—</span>
+          </div>
+        </div>
+        <button type="button" class="card-close" id="btn-close-marker" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="panel-scroll">
+        <p class="marker-summary" id="marker-summary"></p>
+        <div class="marker-meta" id="marker-coords"></div>
+        <a class="source-btn hidden" id="marker-link" href="#" target="_blank" rel="noopener noreferrer">Abrir fuente oficial ↗</a>
+      </div>
+    </aside>
+
+    <!-- Floating marker hover tooltip -->
+    <div class="marker-tooltip hidden" id="marker-tooltip" role="tooltip">
+      <div class="tt-head">
+        <span class="tt-badge" id="tt-badge"></span>
+        <span class="tt-time" id="tt-time"></span>
+      </div>
+      <div class="tt-title" id="tt-title"></div>
+      <div class="tt-place" id="tt-place"></div>
+    </div>
+
+    <!-- Bottom status & discreet attribution bar -->
     <footer class="hud-footer">
-      <span id="coords-readout">LAT: --.-° · LON: --.-°</span>
-      <span class="footer-sep">|</span>
-      <span id="status-readout">INICIALIZANDO…</span>
+      <div class="footer-left">
+        <span id="coords-readout">LAT: --.-° · LON: --.-°</span>
+        <span class="footer-sep">|</span>
+        <span id="status-readout">INICIALIZANDO…</span>
+      </div>
+      <div class="footer-attr">
+        USGS · EMSC · GDACS · Google News · World Bank · Open ER-API · NASA · Natural Earth · flag-icons
+      </div>
     </footer>
   </div>
 
