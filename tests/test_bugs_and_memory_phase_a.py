@@ -268,3 +268,69 @@ def test_a2_6_qt_signals_thread_safe_dispatch():
     overlay.close()
     overlay.deleteLater()
     app.processEvents()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A2.7 — dashboard/server.py firewall bugs (tuple unpack, _BLOCK_CACHE, Linux ports)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a2_7_windows_firewall_unpacks_rule_tuples_and_clears_block_cache(monkeypatch, tmp_path):
+    import ctypes
+    import subprocess
+    from dashboard import server as ds
+
+    captured_bat = {"content": ""}
+    cache_was_none_on_recheck = {"value": False}
+    call_count = {"n": 0}
+
+    def _fake_blocking_rules():
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            ds._BLOCK_CACHE = [("Block Python Rule", r"c:\python\python.exe")]
+            return ds._BLOCK_CACHE
+        # Second call after UAC: _BLOCK_CACHE must have been cleared!
+        cache_was_none_on_recheck["value"] = (ds._BLOCK_CACHE is None)
+        ds._BLOCK_CACHE = []
+        return []
+
+    def _fake_run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd[:2] == ["cmd", "/c"]:
+            captured_bat["content"] = Path(cmd[2]).read_text(encoding="mbcs")
+            return types.SimpleNamespace(returncode=1, stdout="", stderr="access denied")
+        # netsh show rule / powershell profile checks -> pretend ports/prog exist so only blocked triggers
+        return types.SimpleNamespace(returncode=0, stdout="Private", stderr="")
+
+    fake_shell32 = types.SimpleNamespace(ShellExecuteW=lambda *a, **kw: 42)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ds, "blocking_firewall_rules", _fake_blocking_rules)
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(shell32=fake_shell32), raising=False)
+    monkeypatch.setattr(ds.time, "sleep", lambda _s: None)
+
+    ds._ensure_network_access(8000, 8001)
+
+    bat = captured_bat["content"]
+    assert 'delete rule name="Block Python Rule" dir=in' in bat
+    assert "('Block Python Rule'" not in bat
+    assert cache_was_none_on_recheck["value"] is True
+
+
+def test_a2_7_linux_firewall_iterates_ports_without_name_error(monkeypatch):
+    import subprocess
+    from dashboard import server as ds
+
+    calls: list[list[str]] = []
+
+    def _fake_run(cmd, *args, **kwargs):
+        calls.append(cmd)
+        if cmd == ["ufw", "status"]:
+            return types.SimpleNamespace(returncode=0, stdout="Status: active", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    # Previously raised NameError: name 'port' is not defined
+    ds._ensure_network_access(8000, 8001)
+    assert any("8000/tcp" in c for c in calls)
+    assert any("8001/tcp" in c for c in calls)
