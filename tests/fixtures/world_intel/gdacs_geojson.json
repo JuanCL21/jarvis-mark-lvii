@@ -1,0 +1,1412 @@
+{
+  "type": "FeatureCollection",
+  "_sample_note": "Trimmed features from 100 to 24 items (<=50KB)",
+  "features": [
+    {
+      "type": "Feature",
+      "bbox": [
+        103.925,
+        -4.5702,
+        103.925,
+        -4.5702
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          103.925,
+          -4.5702
+        ]
+      },
+      "properties": {
+        "eventtype": "FL",
+        "eventid": 1104310,
+        "episodeid": 1,
+        "eventname": "",
+        "glide": "",
+        "name": "Flood in Indonesia",
+        "description": "Flood in Indonesia",
+        "htmldescription": "Green Flood in Indonesia from: 07 Dec 2026 01 to: 09 Dec 2026 01.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=FL&eventid=1104310&episodeid=1",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1104310&episodeid=1&eventtype=FL",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104310"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Indonesia",
+        "fromdate": "2026-12-07T01:00:00",
+        "todate": "2026-12-09T01:00:00",
+        "datemodified": "2026-12-02T07:31:12",
+        "iso3": "IDN",
+        "source": "GLOFAS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "ID",
+            "iso3": "IDN",
+            "countryname": "Indonesia"
+          }
+        ],
+        "severitydata": {
+          "severity": 0.0,
+          "severitytext": "Magnitude 0 ",
+          "severityunit": ""
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        79.1,
+        2.8,
+        79.1,
+        2.8
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          79.1,
+          2.8
+        ]
+      },
+      "properties": {
+        "eventtype": "TC",
+        "eventid": 1001355,
+        "episodeid": 4,
+        "eventname": "KAANI-26",
+        "glide": "",
+        "name": "Tropical Cyclone KAANI-26",
+        "description": "Tropical Cyclone KAANI-26",
+        "htmldescription": "Green Tropical Cyclone KAANI-26 off-shore from: 08 Dec 2026  to: 09 Dec 2026 .",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/TC.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/TC.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=TC&eventid=1001355&episodeid=4",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1001355&episodeid=4&eventtype=TC",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=TC&eventid=1001355"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 1.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "",
+        "fromdate": "2026-12-08T06:00:00",
+        "todate": "2026-12-09T00:00:00",
+        "datemodified": "2026-12-09T02:37:12",
+        "iso3": "",
+        "source": "JTWC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "countryonland": "",
+        "affectedcountries": [],
+        "severitydata": {
+          "severity": 129.6288,
+          "severitytext": "Tropical Storm (maximum wind speed of 130 km/h)",
+          "severityunit": "km/h"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        80.21,
+        -7.1,
+        80.21,
+        -7.1
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          80.21,
+          -7.1
+        ]
+      },
+      "properties": {
+        "eventtype": "TC",
+        "eventid": 1001353,
+        "episodeid": 27,
+        "eventname": "BERTRAND-27",
+        "glide": "",
+        "name": "Tropical Cyclone BERTRAND-27",
+        "description": "Tropical Cyclone BERTRAND-27",
+        "htmldescription": "Green Tropical Cyclone BERTRAND-27 off-shore from: 03 Dec 2026  to: 09 Dec 2026 .",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/TC.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/TC.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=TC&eventid=1001353&episodeid=27",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1001353&episodeid=27&eventtype=TC",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=TC&eventid=1001353"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 1.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "",
+        "fromdate": "2026-12-03T06:00:00",
+        "todate": "2026-12-09T00:00:00",
+        "datemodified": "2026-12-09T02:35:07",
+        "iso3": "",
+        "source": "RSMC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "countryonland": "",
+        "affectedcountries": [],
+        "severitydata": {
+          "severity": 242.776224,
+          "severitytext": "Intense Tropical Cyclone (maximum wind speed of 243 km/h)",
+          "severityunit": "km/h"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        176.4147,
+        51.5679,
+        176.4147,
+        51.5679
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          176.4147,
+          51.5679
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581714,
+        "episodeid": 1751498,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Rat Islands, Aleutian Islands",
+        "description": "Earthquake in Rat Islands, Aleutian Islands",
+        "htmldescription": "Green M 5.4 Earthquake in Rat Islands, Aleutian Islands at: 08 Dec 2026 22:13:51.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581714&episodeid=1751498",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581714&episodeid=1751498&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581714"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Rat Islands, Aleutian Islands",
+        "fromdate": "2026-12-08T22:13:51",
+        "todate": "2026-12-08T22:13:51",
+        "datemodified": "2026-12-09T00:19:14",
+        "iso3": "",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [],
+        "severitydata": {
+          "severity": 5.4,
+          "severitytext": "Magnitude 5.4M, Depth:10km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        68.659,
+        -2.7085,
+        68.659,
+        -2.7085
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          68.659,
+          -2.7085
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581716,
+        "episodeid": 1751499,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Carlsberg Ridge",
+        "description": "Earthquake in Carlsberg Ridge",
+        "htmldescription": "Green M 4.7 Earthquake in Carlsberg Ridge at: 08 Dec 2026 20:51:16.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581716&episodeid=1751499",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581716&episodeid=1751499&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581716"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Carlsberg Ridge",
+        "fromdate": "2026-12-08T20:51:16",
+        "todate": "2026-12-08T20:51:16",
+        "datemodified": "2026-12-08T22:42:07",
+        "iso3": "",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [],
+        "severitydata": {
+          "severity": 4.7,
+          "severitytext": "Magnitude 4.7M, Depth:10km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        123.6372,
+        0.0628,
+        123.6372,
+        0.0628
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          123.6372,
+          0.0628
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581696,
+        "episodeid": 1751482,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Indonesia",
+        "description": "Earthquake in Indonesia",
+        "htmldescription": "Green M 4.6 Earthquake in Indonesia at: 08 Dec 2026 20:10:09.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581696&episodeid=1751482",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581696&episodeid=1751482&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581696"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Indonesia",
+        "fromdate": "2026-12-08T20:10:09",
+        "todate": "2026-12-08T20:10:09",
+        "datemodified": "2026-12-08T20:52:06",
+        "iso3": "IDN",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "ID",
+            "iso3": "IDN",
+            "countryname": "Indonesia"
+          }
+        ],
+        "severitydata": {
+          "severity": 4.6,
+          "severitytext": "Magnitude 4.6M, Depth:159.498km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        155.95,
+        49.342,
+        155.95,
+        49.342
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          155.95,
+          49.342
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581665,
+        "episodeid": 1751445,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Russia",
+        "description": "Earthquake in Russia",
+        "htmldescription": "Green M 4.5 Earthquake in Russia at: 08 Dec 2026 14:06:51.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581665&episodeid=1751445",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581665&episodeid=1751445&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581665"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Russia",
+        "fromdate": "2026-12-08T14:06:51",
+        "todate": "2026-12-08T14:06:51",
+        "datemodified": "2026-12-08T16:34:44",
+        "iso3": "RUS",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "RU",
+            "iso3": "RUS",
+            "countryname": "Russia"
+          }
+        ],
+        "severitydata": {
+          "severity": 4.5,
+          "severitytext": "Magnitude 4.5M, Depth:51.084km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        -65.2931,
+        -20.7143,
+        -65.2931,
+        -20.7143
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -65.2931,
+          -20.7143
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581645,
+        "episodeid": 1751421,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Bolivia",
+        "description": "Earthquake in Bolivia",
+        "htmldescription": "Green M 4.5 Earthquake in Bolivia at: 08 Dec 2026 11:59:43.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581645&episodeid=1751421",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581645&episodeid=1751421&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581645"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Bolivia",
+        "fromdate": "2026-12-08T11:59:43",
+        "todate": "2026-12-08T11:59:43",
+        "datemodified": "2026-12-08T12:40:08",
+        "iso3": "BOL",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "BO",
+            "iso3": "BOL",
+            "countryname": "Bolivia"
+          }
+        ],
+        "severitydata": {
+          "severity": 4.5,
+          "severitytext": "Magnitude 4.5M, Depth:325.13km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        21.2933,
+        38.2558,
+        21.2933,
+        38.2558
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          21.2933,
+          38.2558
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581642,
+        "episodeid": 1751423,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Greece",
+        "description": "Earthquake in Greece",
+        "htmldescription": "Green M 4.6 Earthquake in Greece at: 08 Dec 2026 11:07:27.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581642&episodeid=1751423",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581642&episodeid=1751423&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581642"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Greece",
+        "fromdate": "2026-12-08T11:07:27",
+        "todate": "2026-12-08T11:07:27",
+        "datemodified": "2026-12-08T12:33:44",
+        "iso3": "GRC",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "GR",
+            "iso3": "GRC",
+            "countryname": "Greece"
+          }
+        ],
+        "severitydata": {
+          "severity": 4.6,
+          "severitytext": "Magnitude 4.6M, Depth:10km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        128.1716,
+        -7.4437,
+        128.1716,
+        -7.4437
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          128.1716,
+          -7.4437
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581620,
+        "episodeid": 1751395,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Indonesia",
+        "description": "Earthquake in Indonesia",
+        "htmldescription": "Green M 4.9 Earthquake in Indonesia at: 08 Dec 2026 05:55:57.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581620&episodeid=1751395",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581620&episodeid=1751395&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581620"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Indonesia",
+        "fromdate": "2026-12-08T05:55:57",
+        "todate": "2026-12-08T05:55:57",
+        "datemodified": "2026-12-08T06:36:05",
+        "iso3": "IDN",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "ID",
+            "iso3": "IDN",
+            "countryname": "Indonesia"
+          }
+        ],
+        "severitydata": {
+          "severity": 4.9,
+          "severitytext": "Magnitude 4.9M, Depth:138.304km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        151.7435,
+        -5.2975,
+        151.7435,
+        -5.2975
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          151.7435,
+          -5.2975
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581618,
+        "episodeid": 1751391,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Papua New Guinea",
+        "description": "Earthquake in Papua New Guinea",
+        "htmldescription": "Green M 5 Earthquake in Papua New Guinea at: 08 Dec 2026 05:12:04.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581618&episodeid=1751391",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581618&episodeid=1751391&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581618"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Papua New Guinea",
+        "fromdate": "2026-12-08T05:12:04",
+        "todate": "2026-12-08T05:12:04",
+        "datemodified": "2026-12-08T05:52:23",
+        "iso3": "PNG",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "PG",
+            "iso3": "PNG",
+            "countryname": "Papua New Guinea"
+          }
+        ],
+        "severitydata": {
+          "severity": 5.0,
+          "severitytext": "Magnitude 5M, Depth:57.432km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        -173.5004,
+        -16.6883,
+        -173.5004,
+        -16.6883
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -173.5004,
+          -16.6883
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581617,
+        "episodeid": 1751390,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Tonga",
+        "description": "Earthquake in Tonga",
+        "htmldescription": "Green M 4.7 Earthquake in Tonga at: 08 Dec 2026 05:06:11.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581617&episodeid=1751390",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581617&episodeid=1751390&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581617"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Tonga",
+        "fromdate": "2026-12-08T05:06:11",
+        "todate": "2026-12-08T05:06:11",
+        "datemodified": "2026-12-08T05:46:25",
+        "iso3": "TON",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "TO",
+            "iso3": "TON",
+            "countryname": "Tonga"
+          }
+        ],
+        "severitydata": {
+          "severity": 4.7,
+          "severitytext": "Magnitude 4.7M, Depth:10km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        166.98,
+        -12.398,
+        166.98,
+        -12.398
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          166.98,
+          -12.398
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581613,
+        "episodeid": 1751385,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Solomon Islands",
+        "description": "Earthquake in Solomon Islands",
+        "htmldescription": "Green M 4.9 Earthquake in Solomon Islands at: 08 Dec 2026 04:18:11.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581613&episodeid=1751385",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581613&episodeid=1751385&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581613"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Solomon Islands",
+        "fromdate": "2026-12-08T04:18:11",
+        "todate": "2026-12-08T04:18:11",
+        "datemodified": "2026-12-08T04:58:23",
+        "iso3": "SLB",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [],
+        "severitydata": {
+          "severity": 4.9,
+          "severitytext": "Magnitude 4.9M, Depth:208.9km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        -172.6446,
+        -17.1496,
+        -172.6446,
+        -17.1496
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -172.6446,
+          -17.1496
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581594,
+        "episodeid": 1751364,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Tonga Islands Region",
+        "description": "Earthquake in Tonga Islands Region",
+        "htmldescription": "Green M 5 Earthquake in Tonga Islands Region at: 08 Dec 2026 01:28:51.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581594&episodeid=1751364",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581594&episodeid=1751364&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581594"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.0,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Tonga Islands Region",
+        "fromdate": "2026-12-08T01:28:51",
+        "todate": "2026-12-08T01:28:51",
+        "datemodified": "2026-12-08T01:48:23",
+        "iso3": "",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [],
+        "severitydata": {
+          "severity": 5.0,
+          "severitytext": "Magnitude 5M, Depth:10km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        116.7154,
+        -8.3377,
+        116.7154,
+        -8.3377
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.7154,
+          -8.3377
+        ]
+      },
+      "properties": {
+        "eventtype": "EQ",
+        "eventid": 1581588,
+        "episodeid": 1751359,
+        "eventname": "",
+        "glide": "",
+        "name": "Earthquake in Indonesia",
+        "description": "Earthquake in Indonesia",
+        "htmldescription": "Green M 5 Earthquake in Indonesia at: 08 Dec 2026 01:03:45.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/EQ.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1581588&episodeid=1751359",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1581588&episodeid=1751359&eventtype=EQ",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1581588"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.01,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Indonesia",
+        "fromdate": "2026-12-08T01:03:45",
+        "todate": "2026-12-08T01:03:45",
+        "datemodified": "2026-12-08T01:44:05",
+        "iso3": "IDN",
+        "source": "NEIC",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "ID",
+            "iso3": "IDN",
+            "countryname": "Indonesia"
+          }
+        ],
+        "severitydata": {
+          "severity": 5.0,
+          "severitytext": "Magnitude 5M, Depth:10km",
+          "severityunit": "M"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        -86.9712,
+        34.8045,
+        -86.9712,
+        34.8045
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -86.9712,
+          34.8045
+        ]
+      },
+      "properties": {
+        "eventtype": "FL",
+        "eventid": 1104290,
+        "episodeid": 10,
+        "eventname": "",
+        "glide": "",
+        "name": "Flood in United States",
+        "description": "Flood in United States",
+        "htmldescription": "Green Flood in United States from: 17 Nov 2026 01 to: 08 Dec 2026 01.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=FL&eventid=1104290&episodeid=10",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1104290&episodeid=10&eventtype=FL",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104290"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "United States",
+        "fromdate": "2026-11-17T01:00:00",
+        "todate": "2026-12-08T01:00:00",
+        "datemodified": "2026-12-08T09:45:33",
+        "iso3": "USA",
+        "source": "GLOFAS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "US",
+            "iso3": "USA",
+            "countryname": "United States"
+          }
+        ],
+        "severitydata": {
+          "severity": 0.0,
+          "severitytext": "Magnitude 0 ",
+          "severityunit": ""
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        111.8312,
+        2.2883,
+        111.8312,
+        2.2883
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          111.8312,
+          2.2883
+        ]
+      },
+      "properties": {
+        "eventtype": "FL",
+        "eventid": 1104239,
+        "episodeid": 11,
+        "eventname": "",
+        "glide": "",
+        "name": "Flood in Malaysia",
+        "description": "Flood in Malaysia",
+        "htmldescription": "Green Flood in Malaysia from: 15 Oct 2026 01 to: 08 Dec 2026 01.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=FL&eventid=1104239&episodeid=11",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1104239&episodeid=11&eventtype=FL",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104239"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Malaysia",
+        "fromdate": "2026-10-15T01:00:00",
+        "todate": "2026-12-08T01:00:00",
+        "datemodified": "2026-12-08T12:53:45",
+        "iso3": "MYS",
+        "source": "GLOFAS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "MY",
+            "iso3": "MYS",
+            "countryname": "Malaysia"
+          }
+        ],
+        "severitydata": {
+          "severity": 0.0,
+          "severitytext": "Magnitude 0 ",
+          "severityunit": ""
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        117.1462,
+        -8.7893,
+        117.1462,
+        -8.7893
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          117.1462,
+          -8.7893
+        ]
+      },
+      "properties": {
+        "eventtype": "FL",
+        "eventid": 1104253,
+        "episodeid": 101,
+        "eventname": "",
+        "glide": "",
+        "name": "Flood in Indonesia",
+        "description": "Flood in Indonesia",
+        "htmldescription": "Green Flood in Indonesia from: 24 Oct 2026 01 to: 08 Dec 2026 01.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/FL.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=FL&eventid=1104253&episodeid=101",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1104253&episodeid=101&eventtype=FL",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104253"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Indonesia",
+        "fromdate": "2026-10-24T01:00:00",
+        "todate": "2026-12-08T01:00:00",
+        "datemodified": "2026-12-08T12:51:49",
+        "iso3": "IDN",
+        "source": "GLOFAS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "ID",
+            "iso3": "IDN",
+            "countryname": "Indonesia"
+          }
+        ],
+        "severitydata": {
+          "severity": 0.0,
+          "severitytext": "Magnitude 0 ",
+          "severityunit": ""
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        133.1663,
+        -15.7961,
+        133.1663,
+        -15.7961
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          133.1663,
+          -15.7961
+        ]
+      },
+      "properties": {
+        "eventtype": "WF",
+        "eventid": 1034245,
+        "episodeid": 6,
+        "eventname": "",
+        "glide": "",
+        "name": "Forest fires in Australia",
+        "description": "Forest fires in Australia",
+        "htmldescription": "Green Forest fires in Australia from: 23 Nov 2026 to: 08 Dec 2026.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=WF&eventid=1034245&episodeid=6",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1034245&episodeid=6&eventtype=WF",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034245"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Australia",
+        "fromdate": "2026-11-23T00:00:00",
+        "todate": "2026-12-08T00:00:00",
+        "datemodified": "2026-12-08T21:19:20",
+        "iso3": "AUS",
+        "source": "GWIS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "AU",
+            "iso3": "AUS",
+            "countryname": "Australia"
+          }
+        ],
+        "severitydata": {
+          "severity": 7491.0,
+          "severitytext": "Green impact for forestfire in 7491 ha",
+          "severityunit": "ha"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        142.4339,
+        -19.9176,
+        142.4339,
+        -19.9176
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          142.4339,
+          -19.9176
+        ]
+      },
+      "properties": {
+        "eventtype": "WF",
+        "eventid": 1034264,
+        "episodeid": 6,
+        "eventname": "",
+        "glide": "",
+        "name": "Forest fires in Australia",
+        "description": "Forest fires in Australia",
+        "htmldescription": "Green Forest fires in Australia from: 26 Nov 2026 to: 08 Dec 2026.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=WF&eventid=1034264&episodeid=6",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1034264&episodeid=6&eventtype=WF",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034264"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Australia",
+        "fromdate": "2026-11-26T00:00:00",
+        "todate": "2026-12-08T00:00:00",
+        "datemodified": "2026-12-09T01:08:27",
+        "iso3": "AUS",
+        "source": "GWIS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "AU",
+            "iso3": "AUS",
+            "countryname": "Australia"
+          }
+        ],
+        "severitydata": {
+          "severity": 5835.0,
+          "severitytext": "Green impact for forestfire in 5835 ha",
+          "severityunit": "ha"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        122.7424,
+        -17.4037,
+        122.7424,
+        -17.4037
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          122.7424,
+          -17.4037
+        ]
+      },
+      "properties": {
+        "eventtype": "WF",
+        "eventid": 1034162,
+        "episodeid": 20,
+        "eventname": "",
+        "glide": "",
+        "name": "Forest fires in Australia",
+        "description": "Forest fires in Australia",
+        "htmldescription": "Green Forest fires in Australia from: 27 Nov 2026 to: 08 Dec 2026.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=WF&eventid=1034162&episodeid=20",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1034162&episodeid=20&eventtype=WF",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034162"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Australia",
+        "fromdate": "2026-11-27T00:00:00",
+        "todate": "2026-12-08T00:00:00",
+        "datemodified": "2026-12-09T01:02:10",
+        "iso3": "AUS",
+        "source": "GWIS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "AU",
+            "iso3": "AUS",
+            "countryname": "Australia"
+          }
+        ],
+        "severitydata": {
+          "severity": 21119.0,
+          "severitytext": "Green impact for forestfire in 21119 ha",
+          "severityunit": "ha"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        145.5268,
+        -18.6241,
+        145.5268,
+        -18.6241
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          145.5268,
+          -18.6241
+        ]
+      },
+      "properties": {
+        "eventtype": "WF",
+        "eventid": 1034321,
+        "episodeid": 2,
+        "eventname": "",
+        "glide": "",
+        "name": "Forest fires in Australia",
+        "description": "Forest fires in Australia",
+        "htmldescription": "Green Forest fires in Australia from: 27 Nov 2026 to: 08 Dec 2026.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=WF&eventid=1034321&episodeid=2",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1034321&episodeid=2&eventtype=WF",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034321"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Australia",
+        "fromdate": "2026-11-27T00:00:00",
+        "todate": "2026-12-08T00:00:00",
+        "datemodified": "2026-12-08T20:58:21",
+        "iso3": "AUS",
+        "source": "GWIS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "AU",
+            "iso3": "AUS",
+            "countryname": "Australia"
+          }
+        ],
+        "severitydata": {
+          "severity": 5659.0,
+          "severitytext": "Green impact for forestfire in 5659 ha",
+          "severityunit": "ha"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        23.3082,
+        6.1249,
+        23.3082,
+        6.1249
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          23.3082,
+          6.1249
+        ]
+      },
+      "properties": {
+        "eventtype": "WF",
+        "eventid": 1034322,
+        "episodeid": 1,
+        "eventname": "",
+        "glide": "",
+        "name": "Forest fires in Central African Republic",
+        "description": "Forest fires in Central African Republic",
+        "htmldescription": "Green Forest fires in Central African Republic from: 08 Dec 2026 to: 08 Dec 2026.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=WF&eventid=1034322&episodeid=1",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1034322&episodeid=1&eventtype=WF",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034322"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Central African Republic",
+        "fromdate": "2026-12-08T00:00:00",
+        "todate": "2026-12-08T00:00:00",
+        "datemodified": "2026-12-09T00:00:35",
+        "iso3": "CAF",
+        "source": "GWIS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "CF",
+            "iso3": "CAF",
+            "countryname": "Central African Republic"
+          }
+        ],
+        "severitydata": {
+          "severity": 5731.0,
+          "severitytext": "Green impact for forestfire in 5731 ha",
+          "severityunit": "ha"
+        }
+      }
+    },
+    {
+      "type": "Feature",
+      "bbox": [
+        136.3601,
+        -20.4945,
+        136.3601,
+        -20.4945
+      ],
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          136.3601,
+          -20.4945
+        ]
+      },
+      "properties": {
+        "eventtype": "WF",
+        "eventid": 1034291,
+        "episodeid": 5,
+        "eventname": "",
+        "glide": "",
+        "name": "Forest fires in Australia",
+        "description": "Forest fires in Australia",
+        "htmldescription": "Green Forest fires in Australia from: 07 Dec 2026 to: 08 Dec 2026.",
+        "icon": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "iconoverall": "https://www.gdacs.org/images/gdacs_icons/maps/Green/WF.png",
+        "url": {
+          "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=WF&eventid=1034291&episodeid=5",
+          "report": "https://www.gdacs.org/report.aspx?eventid=1034291&episodeid=5&eventtype=WF",
+          "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034291"
+        },
+        "alertlevel": "Green",
+        "alertscore": 1,
+        "episodealertlevel": "Green",
+        "episodealertscore": 0.5,
+        "istemporary": "false",
+        "iscurrent": "true",
+        "country": "Australia",
+        "fromdate": "2026-12-07T00:00:00",
+        "todate": "2026-12-08T00:00:00",
+        "datemodified": "2026-12-09T00:02:06",
+        "iso3": "AUS",
+        "source": "GWIS",
+        "sourceid": "",
+        "polygonlabel": "Centroid",
+        "Class": "Point_Centroid",
+        "affectedcountries": [
+          {
+            "iso2": "AU",
+            "iso3": "AUS",
+            "countryname": "Australia"
+          }
+        ],
+        "severitydata": {
+          "severity": 12231.0,
+          "severitytext": "Green impact for forestfire in 12231 ha",
+          "severityunit": "ha"
+        }
+      }
+    }
+  ]
+}

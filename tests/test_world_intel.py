@@ -1,0 +1,411 @@
+"""Offline tests for core/world_intel/ and dashboard /api/world/* endpoints (G1).
+
+All HTTP responses are served offline via httpx.MockTransport using the real
+captured fixtures in tests/fixtures/world_intel/ (copied from vision_globo/muestras/).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from core.world_intel import CountryBrief, Event, WorldCache, WorldIntelService
+from core.world_intel.models import truncate_summary
+from core.world_intel.sources import (
+    EMSCSource,
+    FXSource,
+    GDACSSource,
+    GoogleNewsSource,
+    Source,
+    USGSSource,
+    WorldBankSource,
+)
+from core.world_intel.sources.gnews import build_country_news_url, build_topic_news_url
+from dashboard import server as ds
+from memory import config_manager
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "world_intel"
+
+
+def _fx_bytes(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
+
+
+def _make_mock_client(
+    *,
+    usgs_status: int = 200,
+    emsc_status: int = 200,
+    gdacs_geojson_status: int = 200,
+    gdacs_rss_status: int = 200,
+    fx_primary_status: int = 200,
+    fx_fallback_status: int = 200,
+    gnews_status: int = 200,
+    wb_status: int = 200,
+    call_log: list[str] | None = None,
+) -> httpx.AsyncClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if call_log is not None:
+            call_log.append(url)
+
+        if "earthquake.usgs.gov" in url:
+            if usgs_status != 200:
+                return httpx.Response(usgs_status, text="USGS error", request=request)
+            if "2.5_day" in url:
+                return httpx.Response(200, content=_fx_bytes("usgs_2.5_week.json"), request=request)
+            return httpx.Response(200, content=_fx_bytes("usgs_4.5_day.json"), request=request)
+
+        if "seismicportal.eu" in url:
+            if emsc_status != 200:
+                return httpx.Response(emsc_status, text="EMSC error", request=request)
+            return httpx.Response(200, content=_fx_bytes("emsc_fdsn.json"), request=request)
+
+        if "gdacs.org/gdacsapi" in url:
+            if gdacs_geojson_status != 200:
+                return httpx.Response(gdacs_geojson_status, text="GDACS JSON err", request=request)
+            return httpx.Response(200, content=_fx_bytes("gdacs_geojson.json"), request=request)
+
+        if "gdacs.org/xml/rss.xml" in url:
+            if gdacs_rss_status != 200:
+                return httpx.Response(gdacs_rss_status, text="GDACS RSS err", request=request)
+            return httpx.Response(200, content=_fx_bytes("gdacs_rss.xml"), request=request)
+
+        if "news.google.com/rss" in url:
+            if gnews_status != 200:
+                return httpx.Response(gnews_status, text="GNews err", request=request)
+            if "/search?" in url:
+                return httpx.Response(200, content=_fx_bytes("gnews_rss_co_es.xml"), request=request)
+            return httpx.Response(200, content=_fx_bytes("gnews_rss_co_top.xml"), request=request)
+
+        if "api.worldbank.org" in url:
+            if wb_status != 200:
+                return httpx.Response(wb_status, text="WB err", request=request)
+            if "NY.GDP.MKTP.CD" in url:
+                return httpx.Response(200, content=_fx_bytes("worldbank_col_gdp.json"), request=request)
+            return httpx.Response(200, content=_fx_bytes("worldbank_col_cpi.json"), request=request)
+
+        if "open.er-api.com" in url:
+            if fx_primary_status != 200:
+                return httpx.Response(fx_primary_status, text="FX primary err", request=request)
+            return httpx.Response(200, content=_fx_bytes("open_er_api_usd.json"), request=request)
+
+        if "api.frankfurter.dev" in url:
+            if fx_fallback_status != 200:
+                return httpx.Response(fx_fallback_status, text="FX fallback err", request=request)
+            return httpx.Response(200, content=_fx_bytes("frankfurter_latest.json"), request=request)
+
+        return httpx.Response(404, text="Unmocked URL", request=request)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+# ── Models & config ───────────────────────────────────────────────────────────
+
+def test_event_normalization_and_summary_truncation():
+    long_html = "<b>Alerta</b> " + ("x" * 400) + "<script>alert(1)</script>"
+    ev = Event(
+        id="test:1",
+        source="usgs",
+        kind="quake",
+        title="M 5.4 - Colombia",
+        summary=long_html,
+        lat=4.6,
+        lon=-74.1,
+        country_iso2="co",
+        time="2026-12-09T01:00:00Z",
+        severity=1.8,
+        severity_text="M5.4",
+        url="https://example.com",
+    )
+    assert len(ev.summary) <= 300
+    assert "<script>" not in ev.summary
+    assert "<b>" not in ev.summary
+    assert ev.country_iso2 == "CO"
+    assert ev.severity == 1.0
+    assert ev.severity_text == "M5.4"
+    assert truncate_summary("a" * 350).endswith("…")
+
+
+def test_config_defaults_and_gitignore(tmp_path, monkeypatch):
+    cfg_file = tmp_path / "api_keys.json"
+    monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
+
+    assert config_manager.get_world_news_lang() == "es-419"
+    assert config_manager.get_world_quake_alerts() is False
+
+    config_manager.save_world_news_lang("en-US")
+    config_manager.save_world_quake_alerts(True)
+    assert config_manager.get_world_news_lang() == "en-US"
+    assert config_manager.get_world_quake_alerts() is True
+
+    gi = (ds.BASE_DIR / ".gitignore").read_text(encoding="utf-8")
+    assert "memory/world_cache/" in gi
+
+
+# ── Individual sources with real sample fixtures ──────────────────────────────
+
+def test_usgs_emsc_gdacs_worldbank_fx_gnews_sources_offline():
+    async def _run():
+        async with _make_mock_client() as client:
+            quakes = await USGSSource().fetch(client)
+            assert len(quakes) >= 10
+            assert all(e.kind == "quake" and e.source == "usgs" for e in quakes)
+            assert all(0.0 <= e.severity <= 1.0 and e.severity_text.startswith("M") for e in quakes)
+
+            emsc_q = await EMSCSource().fetch(client)
+            assert len(emsc_q) == 25
+            assert all(e.kind == "quake" and e.source == "emsc" for e in emsc_q)
+
+            disasters = await GDACSSource().fetch(client)
+            assert len(disasters) >= 1
+            assert all(e.kind == "disaster" and e.source == "gdacs" for e in disasters)
+
+            econ = await WorldBankSource().fetch(client, country_iso2="CO")
+            assert econ["gdp"] == pytest.approx(457410034202.523)
+            assert econ["inflation"] == pytest.approx(5.14)
+            assert econ["year"] == 2025
+
+            fx = await FXSource().fetch(client)
+            assert fx["source"] == "open.er-api.com"
+            assert fx["rates"]["COP"] == pytest.approx(3509.311257)
+            assert "Exchange Rate API" in fx["attribution"]
+
+            news = await GoogleNewsSource().fetch(client, country_iso2="CO", lang="es-419")
+            assert 1 <= len(news) <= 8
+            assert all(e.kind == "news" and e.country_iso2 == "CO" for e in news)
+
+    asyncio.run(_run())
+
+
+def test_gnews_url_selection_edition_vs_fallback_and_topic():
+    url_co, mode_co = build_country_news_url("CO", lang="es-419")
+    assert mode_co == "edition"
+    assert "/rss?hl=es-419&gl=CO&ceid=CO%3Aes-419" in url_co
+
+    url_uy, mode_uy = build_country_news_url("UY", lang="es-419")
+    assert mode_uy == "search"
+    assert "/rss/search?" in url_uy and "when%3A1d" in url_uy
+
+    url_topic = build_topic_news_url("inteligencia artificial", lang="es-419")
+    assert "/rss/search?" in url_topic and "when%3A1d" in url_topic
+
+
+def test_gdacs_falls_back_to_rss_and_fx_falls_back_to_frankfurter():
+    async def _run():
+        async with _make_mock_client(gdacs_geojson_status=503, fx_primary_status=500) as client:
+            disasters = await GDACSSource().fetch(client)
+            assert len(disasters) >= 1
+            assert all(e.kind == "disaster" and e.source == "gdacs" for e in disasters)
+
+            fx = await FXSource().fetch(client)
+            assert fx["source"] == "frankfurter"
+            assert fx["rates"]["EUR"] == pytest.approx(0.922)
+            assert fx["rates"]["USD"] == 1.0
+
+    asyncio.run(_run())
+
+
+# ── Service: failover, cache/disk/stale, backoff, concurrency, lazy, extensibility ──
+
+def test_usgs_failover_to_emsc_after_two_consecutive_failures(tmp_path):
+    async def _run():
+        async with _make_mock_client(usgs_status=503, emsc_status=200) as client:
+            svc = WorldIntelService(
+                cache_dir=tmp_path, client=client, max_retries=0, backoff_base=0.0
+            )
+            # 1st consecutive USGS failure -> does NOT switch to EMSC yet
+            q1, m1 = await svc.get_quakes()
+            assert q1 == []
+            assert m1["stale"] is True
+            assert svc._usgs_consecutive_failures == 1
+
+            # 2nd consecutive USGS failure -> automatically fails over to EMSC
+            q2, m2 = await svc.get_quakes()
+            assert len(q2) == 25
+            assert m2["source"] == "emsc"
+            assert m2["stale"] is False
+            assert m2["ok"] is True
+
+    asyncio.run(_run())
+
+
+def test_cache_disk_snapshot_and_stale_on_error(tmp_path):
+    async def _run():
+        calls: list[str] = []
+        async with _make_mock_client(call_log=calls) as client_ok:
+            svc1 = WorldIntelService(cache_dir=tmp_path, client=client_ok, backoff_base=0.0)
+            q1, m1 = await svc1.get_quakes()
+            assert len(q1) >= 10 and m1["stale"] is False
+            first_call_count = len(calls)
+
+            # Second call hits RAM cache -> zero network calls
+            q2, m2 = await svc1.get_quakes()
+            assert len(q2) == len(q1) and len(calls) == first_call_count
+
+        # Verify disk snapshot exists and survives restart (stale fallback when upstream fails)
+        snap = tmp_path / "layer_quakes.json"
+        assert snap.is_file()
+        payload = json.loads(snap.read_text(encoding="utf-8"))
+        payload["updated_at"] = time.time() - 3600  # force expired TTL
+        snap.write_text(json.dumps(payload), encoding="utf-8")
+
+        async with _make_mock_client(usgs_status=503, emsc_status=503) as client_fail:
+            svc2 = WorldIntelService(
+                cache_dir=tmp_path, client=client_fail, max_retries=0, backoff_base=0.0
+            )
+            q_stale, m_stale = await svc2.get_quakes()
+            assert len(q_stale) == len(q1)
+            assert m_stale["stale"] is True
+            assert m_stale["age_seconds"] >= 3500
+
+    asyncio.run(_run())
+
+
+def test_exponential_backoff_retries_on_429_and_5xx(tmp_path):
+    attempts = {"n": 0}
+
+    def flaky_handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(429, text="rate limited", request=request)
+        if attempts["n"] == 2:
+            return httpx.Response(503, text="unavailable", request=request)
+        return httpx.Response(200, content=_fx_bytes("open_er_api_usd.json"), request=request)
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(flaky_handler)) as client:
+            svc = WorldIntelService(
+                cache_dir=tmp_path, client=client, max_retries=2, backoff_base=0.01
+            )
+            fx, meta = await svc.get_fx_table()
+            assert meta["ok"] is True
+            assert attempts["n"] == 3
+            assert "COP" in fx["rates"]
+
+    asyncio.run(_run())
+
+
+def test_concurrency_limits_and_lazy_background_alerts(tmp_path):
+    in_flight = {"total": 0, "max_total": 0, "per_url": 0, "max_per_source": 0}
+
+    async def slow_handler(request: httpx.Request) -> httpx.Response:
+        in_flight["total"] += 1
+        in_flight["max_total"] = max(in_flight["max_total"], in_flight["total"])
+        await asyncio.sleep(0.02)
+        in_flight["total"] -= 1
+        return httpx.Response(200, content=_fx_bytes("open_er_api_usd.json"), request=request)
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(slow_handler)) as client:
+            svc = WorldIntelService(cache_dir=tmp_path, client=client, backoff_base=0.0)
+            # Lazy: zero calls on init, background alerts disabled by default
+            assert in_flight["max_total"] == 0
+            with patch.object(config_manager, "get_world_quake_alerts", return_value=False):
+                assert svc.start_background_alerts() is False
+                assert svc._alert_task is None
+
+            # Fire 6 concurrent calls on same source -> per-source semaphore caps at 1
+            await asyncio.gather(*(svc._http_get("fx", "https://open.er-api.com/v6/latest/USD") for _ in range(6)))
+            assert in_flight["max_total"] == 1
+
+            # Fire 8 concurrent calls across 8 distinct source names -> global semaphore caps at 4
+            in_flight["max_total"] = 0
+            await asyncio.gather(
+                *(svc._http_get(f"src_{i}", "https://open.er-api.com/v6/latest/USD") for i in range(8))
+            )
+            assert in_flight["max_total"] <= 4
+
+    asyncio.run(_run())
+
+
+def test_extensible_source_plugin_pattern(tmp_path):
+    class MockACLEDSource(Source):
+        name = "acled"
+        ttl_seconds = 600
+
+        async def fetch(self, client: httpx.AsyncClient, *, request_fn=None, **kwargs: Any) -> list[Event]:
+            return [
+                Event(
+                    id="acled:1",
+                    source="acled",
+                    kind="conflict",
+                    title="Armed clash sample",
+                    summary="Sample conflict event",
+                    lat=50.45,
+                    lon=30.52,
+                    country_iso2="UA",
+                    time="2026-12-09T00:00:00Z",
+                    severity=0.8,
+                    severity_text="High",
+                )
+            ]
+
+    async def _run():
+        svc = WorldIntelService(cache_dir=tmp_path, extra_sources={"conflict": MockACLEDSource()})
+        layers = await svc.get_layers(["conflict"])
+        assert layers["count"] == 1
+        assert layers["events"][0]["source"] == "acled"
+        assert layers["events"][0]["kind"] == "conflict"
+
+    asyncio.run(_run())
+
+
+# ── Dashboard endpoints (/api/world/*) & WS globe_focus ───────────────────────
+
+def test_dashboard_world_endpoints_auth_and_payloads(tmp_path):
+    srv = ds.DashboardServer()
+    mock_client = _make_mock_client()
+    srv._world_intel = WorldIntelService(cache_dir=tmp_path, client=mock_client, backoff_base=0.0)
+
+    key = srv.new_key(expiry_secs=60)
+    client = TestClient(srv.app)
+
+    # All endpoints require auth
+    assert client.get("/api/world/layers?kinds=quake,disaster").status_code == 401
+    assert client.get("/api/world/country/CO").status_code == 401
+    assert client.get("/api/world/topic?q=energia").status_code == 401
+
+    tok = client.post("/login", json={"pin": key}).json()["token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    # 1. /api/world/layers
+    r_layers = client.get("/api/world/layers?kinds=quake,disaster", headers=headers)
+    assert r_layers.status_code == 200
+    body_l = r_layers.json()
+    assert body_l["count"] >= 10
+    assert all(ev["kind"] in ("quake", "disaster") for ev in body_l["events"])
+    assert client.get("/api/world/layers?kinds=news", headers=headers).status_code == 400
+
+    # 2. /api/world/country/{iso2}
+    r_co = client.get("/api/world/country/co", headers=headers)
+    assert r_co.status_code == 200
+    brief = r_co.json()
+    assert brief["iso2"] == "CO"
+    assert brief["name_es"] == "Colombia"
+    assert ":" in brief["local_time"]
+    assert 1 <= len(brief["news"]) <= 8
+    assert brief["economy"]["year"] == 2025
+    assert brief["fx"]["currency"] == "COP"
+    assert brief["fx"]["rate_vs_usd"] == pytest.approx(3509.311257)
+    assert client.get("/api/world/country/123", headers=headers).status_code == 400
+
+    # 3. /api/world/topic
+    r_topic = client.get("/api/world/topic?q=economia", headers=headers)
+    assert r_topic.status_code == 200
+    body_t = r_topic.json()
+    assert 1 <= body_t["count"] <= 8
+    assert client.get("/api/world/topic?q=", headers=headers).status_code == 400
+
+    # 4. WS globe_focus helper
+    with client.websocket_connect(f"/ws?token={tok}") as ws:
+        _ = ws.receive_json()  # history replay ("Remote connection established.")
+        asyncio.run(srv.emit_globe_focus(iso2="CO", lat=4.6, lon=-74.1))
+        msg = ws.receive_json()
+        assert msg == {"type": "globe_focus", "iso2": "CO", "lat": 4.6, "lon": -74.1}
