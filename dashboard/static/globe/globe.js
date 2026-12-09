@@ -476,7 +476,7 @@ export function initGlobe() {
 
   const texLoader = new THREE.TextureLoader();
   const requestRender = () => {
-    if (!_state || document.hidden) return;
+    if (!_state || document.hidden || _state.inRenderTick) return;
     _state.needsRender = true;
     if (_state.rafId === 0) {
       _state.rafId = requestAnimationFrame(renderTick);
@@ -536,6 +536,7 @@ export function initGlobe() {
     countries: [],
     selected: null,
     needsRender: true,
+    inRenderTick: false,
     rafId: 0,
     hoverRafId: 0,
     pendingMoveX: 0,
@@ -671,6 +672,7 @@ export function initGlobe() {
     s.rafId = 0;
     if (document.hidden) return;
 
+    s.inRenderTick = true;
     const frameT0 = performance.now();
     let keepAnimating = false;
 
@@ -704,6 +706,7 @@ export function initGlobe() {
 
     s.needsRender = false;
     renderer.render(scene, camera);
+    s.inRenderTick = false;
 
     const frameMs = performance.now() - frameT0;
     _stats.framesRendered += 1;
@@ -721,7 +724,7 @@ export function initGlobe() {
       s.fpsWindowFrames = 0;
     }
 
-    if (keepAnimating && !document.hidden) {
+    if (keepAnimating && !document.hidden && s.rafId === 0) {
       s.rafId = requestAnimationFrame(renderTick);
     }
   }
