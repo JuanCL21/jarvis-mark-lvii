@@ -919,7 +919,7 @@ def save_allowed_roots(roots: list[str | Path]) -> None:
     _patch_config(allowed_roots=cleaned)
 
 
-# ── World Intelligence Globe (G1) ────────────────────────────────────────────
+# ── World Intelligence Globe (G1 + G4-B) ─────────────────────────────────────
 
 DEFAULT_WORLD_NEWS_LANG: str = "es-419"
 DEFAULT_WORLD_QUAKE_ALERTS: bool = False
@@ -937,19 +937,115 @@ def save_world_news_lang(lang: str) -> None:
     _patch_config(world_news_lang=cleaned)
 
 
-def get_world_quake_alerts() -> bool:
-    """Return whether background M4.5+ earthquake polling is enabled (default False)."""
-    raw = load_api_keys().get("world_quake_alerts")
+def _legacy_quake_alerts_enabled(data: dict) -> bool:
+    raw = data.get("world_quake_alerts")
     if isinstance(raw, bool):
         return raw
     if isinstance(raw, str):
         return raw.strip().lower() in ("1", "true", "yes", "on")
-    return DEFAULT_WORLD_QUAKE_ALERTS
+    return False
+
+
+@_locked
+def _migrate_legacy_world_quake_alerts() -> list[dict]:
+    """Migrate legacy world_quake_alerts=True to an equivalent world_alerts rule."""
+    data = _read_for_write()
+    if isinstance(data.get("world_alerts"), list):
+        return [dict(r) for r in data["world_alerts"] if isinstance(r, dict)]
+    if _legacy_quake_alerts_enabled(data):
+        migrated = [
+            {
+                "id": "migrated-quake-4.5",
+                "kind": "quake",
+                "min_mag": 4.5,
+                "countries": None,
+                "deliver": "both",
+                "override_quiet_hours": False,
+            }
+        ]
+        data["world_alerts"] = migrated
+        data.pop("world_quake_alerts", None)
+        ensure_config_dir()
+        _write_config(data)
+        return [dict(r) for r in migrated]
+    return []
+
+
+def get_world_alerts() -> list[dict]:
+    """Return configured standing world alert rules (default empty list).
+
+    Automatically migrates legacy ``world_quake_alerts: true`` into an equivalent
+    rule in ``world_alerts``.
+    """
+    data = load_api_keys()
+    raw = data.get("world_alerts")
+    if isinstance(raw, list):
+        return [dict(r) for r in raw if isinstance(r, dict)]
+    if _legacy_quake_alerts_enabled(data):
+        return _migrate_legacy_world_quake_alerts()
+    return []
+
+
+@_locked
+def save_world_alerts(rules: list[dict]) -> None:
+    """Persist standing world alert rules in config/api_keys.json."""
+    ensure_config_dir()
+    data = _read_for_write()
+    data["world_alerts"] = [dict(r) for r in (rules or []) if isinstance(r, dict)]
+    data.pop("world_quake_alerts", None)
+    _write_config(data)
+
+
+def add_world_alert(rule: dict) -> dict:
+    """Append a normalized alert rule to world_alerts and persist it."""
+    import secrets
+
+    entry = dict(rule)
+    if not str(entry.get("id") or "").strip():
+        entry["id"] = f"alert-{secrets.token_hex(3)}"
+    rules = get_world_alerts()
+    rules.append(entry)
+    save_world_alerts(rules)
+    return entry
+
+
+def remove_world_alert(rule_id: str) -> bool:
+    """Remove an alert rule by id. Returns True if removed."""
+    target = str(rule_id or "").strip().lower()
+    if not target:
+        return False
+    rules = get_world_alerts()
+    kept = [r for r in rules if str(r.get("id") or "").strip().lower() != target]
+    if len(kept) == len(rules):
+        return False
+    save_world_alerts(kept)
+    return True
+
+
+def get_world_quake_alerts() -> bool:
+    """Compatibility helper: True if any quake alert rule exists in world_alerts."""
+    return any(str(r.get("kind") or "").lower() == "quake" for r in get_world_alerts())
 
 
 def save_world_quake_alerts(enabled: bool) -> None:
-    """Persist World Intel background quake alert flag in config/api_keys.json."""
-    _patch_config(world_quake_alerts=bool(enabled))
+    """Compatibility helper: maps legacy flag to world_alerts."""
+    if enabled:
+        rules = get_world_alerts()
+        if not any(str(r.get("kind") or "").lower() == "quake" for r in rules):
+            rules.append(
+                {
+                    "id": "migrated-quake-4.5",
+                    "kind": "quake",
+                    "min_mag": 4.5,
+                    "countries": None,
+                    "deliver": "both",
+                    "override_quiet_hours": False,
+                }
+            )
+            save_world_alerts(rules)
+    else:
+        rules = [r for r in get_world_alerts() if r.get("id") != "migrated-quake-4.5"]
+        save_world_alerts(rules)
 
 
 

@@ -8,7 +8,12 @@ import webbrowser
 from datetime import datetime, timezone
 from typing import Any
 
-from core import outcome
+from core import confirm, outcome
+from core.world_intel.alerts import (
+    format_rule_spanish,
+    get_world_alert_watcher,
+    normalize_alert_rule,
+)
 from core.world_intel.countries import get_country
 from core.world_intel.geo import get_country_meta, resolve_country_query
 from core.world_intel.service import (
@@ -17,6 +22,7 @@ from core.world_intel.service import (
     get_world_intel_service,
 )
 from dashboard.server import get_active_dashboard
+from memory import config_manager
 
 MAX_VOICE_ITEMS = 5
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -509,22 +515,138 @@ def _handle_show(
     )
 
 
+def _parse_countries_param(parameters: dict[str, Any]) -> tuple[list[str] | None, str | None]:
+    """Parse optional `countries` (list or CSV) or `country` into validated ISO2 list."""
+    raw = parameters.get("countries")
+    if raw is None or raw == "" or raw == []:
+        raw = parameters.get("country")
+    if raw is None or raw == "" or raw == []:
+        return None, None
+
+    if isinstance(raw, str):
+        items = [p.strip() for p in re.split(r"[,;/]+", raw) if p.strip()]
+    elif isinstance(raw, list):
+        items = [str(p).strip() for p in raw if str(p).strip()]
+    else:
+        items = [str(raw).strip()]
+
+    codes: list[str] = []
+    for item in items:
+        iso2, _name, err = _resolve_country_or_ask(item)
+        if err:
+            return None, err
+        if iso2 and iso2 not in codes:
+            codes.append(iso2)
+    return codes or None, None
+
+
+def _handle_alert_add(parameters: dict[str, Any], player: Any) -> str:
+    kind = str(parameters.get("kind") or "quake").strip().lower()
+    if kind not in ("quake", "disaster"):
+        return outcome.ask(
+            "world_intel",
+            "¿La alerta debe ser para sismos ('quake') o desastres ('disaster')?",
+        )
+
+    countries, err = _parse_countries_param(parameters)
+    if err:
+        return err
+
+    raw_rule: dict[str, Any] = {
+        "kind": kind,
+        "countries": countries,
+        "deliver": str(parameters.get("deliver") or "both").strip().lower(),
+        "override_quiet_hours": bool(parameters.get("override_quiet_hours", False)),
+    }
+    if kind == "quake":
+        raw_rule["min_mag"] = (
+            parameters.get("min_mag") if parameters.get("min_mag") is not None else 5.0
+        )
+    else:
+        raw_rule["min_level"] = str(parameters.get("min_level") or "orange").strip().lower()
+
+    if parameters.get("near_home_km") is not None:
+        h_lat = parameters.get("home_lat")
+        h_lon = parameters.get("home_lon")
+        if h_lat is None or h_lon is None:
+            home_obj = parameters.get("home")
+            if isinstance(home_obj, dict):
+                h_lat = home_obj.get("lat")
+                h_lon = home_obj.get("lon")
+        if h_lat is not None and h_lon is not None:
+            raw_rule["near_home_km"] = parameters.get("near_home_km")
+            raw_rule["home"] = {"lat": h_lat, "lon": h_lon}
+
+    rule = normalize_alert_rule(raw_rule)
+    readable_es = format_rule_spanish(rule)
+
+    def _commit_add() -> str:
+        saved = config_manager.add_world_alert(rule)
+        watcher = get_world_alert_watcher()
+        if player is not None and getattr(player, "request_say", None):
+            watcher.set_say_fn(player.request_say)
+        watcher.refresh()
+        return outcome.done(
+            "world_intel",
+            alert_id=saved["id"],
+            rule=readable_es,
+        )
+
+    return confirm.request(
+        "world_intel.alert_add",
+        "Nueva alerta mundial",
+        readable_es,
+        _commit_add,
+    )
+
+
+def _handle_alert_list(player: Any) -> str:
+    rules = config_manager.get_world_alerts()
+    if not rules:
+        return outcome.done("world_intel", count=0, detail="No hay alertas mundiales configuradas.")
+    lines = [f"Alertas mundiales activas ({len(rules)}):"]
+    for r in rules:
+        lines.append(f"- [{r.get('id', '?')}] {format_rule_spanish(r)}")
+    _show_hud(player, "Alertas mundiales", lines)
+    return outcome.done("world_intel", count=len(rules), rules=" | ".join(lines[1:]))
+
+
+def _handle_alert_remove(parameters: dict[str, Any]) -> str:
+    rule_id = str(parameters.get("alert_id") or parameters.get("id") or "").strip()
+    if not rule_id:
+        rules = config_manager.get_world_alerts()
+        if not rules:
+            return outcome.done("world_intel", detail="No hay alertas configuradas para eliminar.")
+        ids = ", ".join(str(r.get("id", "?")) for r in rules[:5])
+        return outcome.ask(
+            "world_intel",
+            f"Indica el ID de la alerta que deseas eliminar. Activas: {ids}",
+            ids=ids,
+        )
+    removed = config_manager.remove_world_alert(rule_id)
+    if not removed:
+        return outcome.failed("world_intel", f"No existe ninguna alerta con ID '{rule_id}'.")
+    get_world_alert_watcher().refresh()
+    return outcome.done("world_intel", removed_id=rule_id)
+
+
 def world_intel_action(
     parameters: dict[str, Any],
     player: Any = None,
     session_memory: Any = None,
 ) -> str:
     """Handler for the world_intel voice tool."""
-    action = str((parameters or {}).get("action") or "").strip().lower()
-    country = (parameters or {}).get("country")
-    query = (parameters or {}).get("query")
+    params = parameters or {}
+    action = str(params.get("action") or "").strip().lower()
+    country = params.get("country")
+    query = params.get("query")
 
     try:
-        min_mag = float((parameters or {}).get("min_mag") or 4.5)
+        min_mag = float(params.get("min_mag") if params.get("min_mag") is not None else 4.5)
     except (TypeError, ValueError):
         min_mag = 4.5
     try:
-        hours = int((parameters or {}).get("hours") or 24)
+        hours = int(params.get("hours") if params.get("hours") is not None else 24)
     except (TypeError, ValueError):
         hours = 24
 
@@ -544,9 +666,15 @@ def world_intel_action(
             return _handle_topic(svc, dashboard, query, player)
         if action == "show":
             return _handle_show(dashboard, country, player)
+        if action == "alert_add":
+            return _handle_alert_add(params, player)
+        if action == "alert_list":
+            return _handle_alert_list(player)
+        if action == "alert_remove":
+            return _handle_alert_remove(params)
         return outcome.failed(
             "world_intel",
-            f"Acción desconocida '{action}'. Usa: country_brief, quakes, disasters, topic, economy o show.",
+            f"Acción desconocida '{action}'. Usa: country_brief, quakes, disasters, topic, economy, show, alert_add, alert_list o alert_remove.",
         )
     except Exception as exc:
         return outcome.failed("world_intel", f"Error consultando inteligencia mundial: {exc}")
@@ -555,16 +683,16 @@ def world_intel_action(
 TOOL = {
     "name": "world_intel",
     "description": (
-        "Query world intelligence: country_brief (news, economy, FX, nearby events), "
-        "quakes (min_mag, hours), disasters (GDACS), topic (news search), "
-        "economy (GDP/inflation/FX), or show (focus or open 3D globe on a country)."
+        "Query world intelligence (country_brief, quakes, disasters, topic, economy), "
+        "focus/open the 3D globe (show), or manage automatic quake/disaster alerts "
+        "(alert_add, alert_list, alert_remove)."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "country_brief | quakes | disasters | topic | economy | show",
+                "description": "country_brief | quakes | disasters | topic | economy | show | alert_add | alert_list | alert_remove",
             },
             "country": {
                 "type": "STRING",
@@ -572,15 +700,51 @@ TOOL = {
             },
             "query": {
                 "type": "STRING",
-                "description": "News topic query (for action=topic)",
+                "description": "News topic query (action=topic)",
             },
             "min_mag": {
                 "type": "NUMBER",
-                "description": "Minimum quake magnitude (default 4.5)",
+                "description": "Minimum quake magnitude (default 4.5; alert_add default 5.0)",
             },
             "hours": {
                 "type": "INTEGER",
                 "description": "Lookback hours for quakes (default 24)",
+            },
+            "kind": {
+                "type": "STRING",
+                "description": "quake | disaster (action=alert_add)",
+            },
+            "min_level": {
+                "type": "STRING",
+                "description": "orange | red for disaster alerts (action=alert_add)",
+            },
+            "countries": {
+                "type": "STRING",
+                "description": "Comma-separated countries or ISO2 codes for alert_add",
+            },
+            "near_home_km": {
+                "type": "NUMBER",
+                "description": "Alert radius in km around home (action=alert_add)",
+            },
+            "home_lat": {
+                "type": "NUMBER",
+                "description": "Home latitude for near_home_km",
+            },
+            "home_lon": {
+                "type": "NUMBER",
+                "description": "Home longitude for near_home_km",
+            },
+            "deliver": {
+                "type": "STRING",
+                "description": "voice | notify | both (action=alert_add, default both)",
+            },
+            "override_quiet_hours": {
+                "type": "BOOLEAN",
+                "description": "Alert even during quiet hours (action=alert_add, default false)",
+            },
+            "alert_id": {
+                "type": "STRING",
+                "description": "Alert rule ID (action=alert_remove)",
             },
         },
         "required": ["action"],

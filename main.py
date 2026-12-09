@@ -2820,6 +2820,14 @@ class JarvisLive:
             print(f"[Dashboard] Disabled: {e}")
             self._dashboard = None
 
+        # Standing world alerts (G4-B): pure-Python background watcher.
+        # Starts a thread ONLY when config `world_alerts` has at least one rule.
+        try:
+            from core.world_intel.alerts import attach_world_alert_watcher
+            attach_world_alert_watcher(say_fn=self.ui.request_say)
+        except Exception as e:
+            print(f"[WorldAlerts] Watcher unavailable: {e}")
+
         while True:
             try:
                 self._ensure_executor()
