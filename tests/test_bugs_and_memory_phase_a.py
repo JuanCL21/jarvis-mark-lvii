@@ -61,3 +61,32 @@ def test_a2_1_toggle_wifi_uac_announces_via_player_request_say_and_write_log(mon
     assert "turned off" in outcome_str.lower()
     assert any("UAC" in m for m in logs)
     assert any("UAC" in s for s in spoken)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A2.2 — flight_finder: dynamic Google Flights URL without hardcoded protobuf
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a2_2_flight_finder_url_bog_to_mde_has_no_hardcoded_tfs():
+    import urllib.parse
+    import actions.flight_finder as ff
+
+    url = ff._build_google_flights_url("BOG", "MDE", "2026-12-20", passengers=2, cabin="business")
+    parsed = urllib.parse.urlparse(url)
+    qs = urllib.parse.parse_qs(parsed.query)
+
+    assert parsed.scheme == "https"
+    assert parsed.netloc == "www.google.com"
+    assert parsed.path == "/travel/flights"
+    assert "tfs" not in qs
+    assert "CBwQAhoe" not in url
+    assert "BOG" in qs["q"][0] and "MDE" in qs["q"][0] and "2026-12-20" in qs["q"][0]
+    assert qs["adults"] == ["2"]
+    assert qs["cabin"] == ["3"]
+
+    url_rt = ff._build_google_flights_url(
+        "BOG", "MDE", "2026-12-20", return_date="2026-12-28"
+    )
+    qs_rt = urllib.parse.parse_qs(urllib.parse.urlparse(url_rt).query)
+    assert "tfs" not in qs_rt
+    assert "returning 2026-12-28" in qs_rt["q"][0]

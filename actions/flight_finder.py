@@ -100,23 +100,27 @@ def _build_google_flights_url(
     passengers:  int        = 1,
     cabin:       str        = "economy",
 ) -> str:
-    cabin_code = _CABIN_CODE.get(cabin.lower(), "1")
+    import urllib.parse
+
+    cabin_code = _CABIN_CODE.get((cabin or "economy").lower(), "1")
     base       = "https://www.google.com/travel/flights"
+    orig       = (origin or "").strip()
+    dest       = (destination or "").strip()
+    dep        = (date or "").strip()
+    ret        = (return_date or "").strip() if return_date else ""
 
-    # Google Flights accepts these query params for pre-filling
-    if return_date:
-        trip = f"Flights+from+{origin}+to+{destination}+on+{date}+returning+{return_date}"
+    if ret:
+        query = f"Flights from {orig} to {dest} on {dep} returning {ret}"
     else:
-        trip = f"Flights+from+{origin}+to+{destination}+on+{date}"
+        query = f"Flights from {orig} to {dest} on {dep} one way"
 
-    return (
-        f"{base}"
-        f"?q={trip}"
-        f"&tfs=CBwQAhoeEgoyMDI1LTAzLTE1agcIARIDSVNUcgcIARIDTEhS"   
-        f"&curr=USD"
-        f"&cabin={cabin_code}"
-        f"&adults={passengers}"
-    )
+    params = urllib.parse.urlencode({
+        "q": query,
+        "curr": "USD",
+        "cabin": cabin_code,
+        "adults": max(1, int(passengers or 1)),
+    })
+    return f"{base}?{params}"
 
 
 
