@@ -116,21 +116,10 @@ def routines(parameters: dict, player=None) -> str:
 TOOL = {
     "name": "routines",
     "description": (
-        "Routines — things the assistant does on its own when a moment comes. "
-        "add: kind 'say' = speak a fixed reminder (text = the exact words, in the user's language); "
-        "kind 'prompt' = carry out an instruction at that moment with your tools (text = the "
-        "instruction, e.g. 'tell me the weather and my agenda'); kind 'task' = start a background "
-        "task (text = the task, agent researcher|general, minutes). WHEN, one of: at 'YYYY-MM-DD "
-        "HH:MM' (once) | time 'HH:MM' + optional days (numbers 1=Mon…7=Sun; weekdays = [1,2,3,4,5]) | "
-        "monthly_day 1-31 + time | every_minutes + optional between 'HH:MM-HH:MM' | on 'startup' | "
-        "on 'idle' + idle_minutes. "
-        "The built-in routines are builtin 'briefing' (the opening briefing: news_topic, extra, "
-        "news true/false), 'checkin' (unprompted check-ins: focuses = what they may be about) and "
-        "'news_watch' (the watched topics' headlines). list = all routines with ids; update = change "
-        "one by id or builtin (enabled, when, text, and the options above); remove = delete by id; "
-        "run_now = do it now; quiet_hours = 'HH:MM-HH:MM' when unprompted routines stay silent "
-        "(empty turns it off). For a one-off reminder at a date and time, the reminder tool also "
-        "shows a system notification."),
+        "Manage scheduled/automatic routines: add (kind say|prompt|task; schedule via at, time+days, monthly_day, "
+        "every_minutes+between, or on startup|idle), list, update (by id or builtin: briefing|checkin|news_watch), "
+        "remove, run_now, quiet_hours ('HH:MM-HH:MM' or empty to disable)."
+    ),
     "brief": "Scheduled and automatic routines: add, list, update, remove, run_now, quiet_hours.",
     "tier": "core",
     "parameters": {

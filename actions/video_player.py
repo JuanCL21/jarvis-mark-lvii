@@ -427,29 +427,9 @@ def _say(player, instruction: str) -> None:
 TOOL = {
     "name": "video_player",
     "description": (
-        "Puts a VIDEO or a PICTURE on the assistant's own display, where the "
-        "avatar normally is - and closes it, mutes it or unmutes it. Use it "
-        "whenever the user wants to watch or look at something on screen, "
-        "whatever words or language they use for it. "
-        "'source' accepts the full path of a file on this computer, a direct "
-        "video URL, a YouTube link, or a description to search YouTube for. "
-        "For a file, copy its path exactly from the tool that produced it; if "
-        "you do not have the path, find the file with file_controller "
-        "action='find' first - never invent one. Pictures (including one "
-        "generate_image just made) are shown; videos play. "
-        "Set 'source_type' from what the user MEANT: 'file' when it is "
-        "something on their own computer, 'web' when they mean YouTube or "
-        "something online, 'auto' when they did not say. "
-        "Video always starts MUTED - only call action='unmute' when the user "
-        "actually asks to hear it. action='stop' closes a picture as well. "
-        "While a video is on the display: 'forward' / 'back' with seconds "
-        "('skip 30 seconds' -> forward, seconds=30; no amount = 10), 'seek_to' "
-        "with position ('go to 1:20' -> position='1:20'), 'pause', 'resume'. "
-        "When it answers 'status=opening', say in one short sentence that you "
-        "are putting it on the display, and do not wait or call it again. "
-        "If it fails, report why; never open a browser instead unless the user "
-        "asks for that. Do NOT use 'youtube_video' for this: that plugin works "
-        "in the web browser and never shows anything on this display."
+        "Show a picture or play a video on the HUD display (local path, video URL, YouTube link, or search query; "
+        "never invent local paths). Starts muted (unmute only if asked). Supports play, stop, pause, resume, "
+        "mute, unmute, forward/back (seconds), seek_to (position). Do not use youtube_video for HUD playback."
     ),
     # Used in place of `description` only when a small model is on a tool
     # budget - Gemini still gets the full text. See providers/schema.py.

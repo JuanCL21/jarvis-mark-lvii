@@ -121,22 +121,10 @@ def background_tasks(parameters: dict, player=None) -> str:
 TOOL = {
     "name": "background_tasks",
     "description": (
-        "Long work that runs in the background on this computer while the conversation carries on: "
-        "real research, reading and comparing many sources, writing a report, working through a "
-        "list. For a quick answer the user is waiting for, use web_search instead. "
-        "start = hand the task to an agent — agent 'researcher' for research (it plans, reads "
-        "sources in full, checks every quote against the page and writes a cited report), "
-        "'general' for other work; task = the whole request, self-contained, in the user's words; "
-        "minutes = the time budget when the user gives one ('research this for 10 minutes' -> 10); "
-        "without one, 10 for research, more (20-40) when the user asks for something thorough or "
-        "in depth; at = start later, "
-        "'YYYY-MM-DD HH:MM' or 'HH:MM' local time ('tonight at 2' -> '02:00'); file_path = a file to "
-        "work from. After start, say in one short sentence that it is under way — the result is "
-        "announced by itself when done. "
-        "list = the tasks and their state; status = how one is going; result = a finished task's "
-        "result; finish = stop now and write up what was found; cancel = stop without a result; "
-        "steer = add an instruction to a running task (note); agents = the available agents. "
-        "task_id may be left empty to mean the latest task."),
+        "Run long background tasks (deep research, cited reports, batch work) while conversing; use web_search for quick answers. "
+        "start: agent researcher|general, self-contained task, optional minutes (default 10), at (local time), deliver, file_path. "
+        "Also: list, status, result, finish, cancel, steer (note), agents (empty task_id = latest)."
+    ),
     "brief": "Hands long work (research, reports) to a background agent: start, list, status, "
              "result, finish, cancel, steer.",
     "tier": "core",

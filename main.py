@@ -269,14 +269,15 @@ def _describe_tools(declarations) -> str:
     for d in declarations or ():
         try:
             name = d.get("name") if isinstance(d, dict) else getattr(d, "name", None)
-            desc = (d.get("description") if isinstance(d, dict)
-                    else getattr(d, "description", "")) or ""
+            brief = (d.get("brief") if isinstance(d, dict) else None) or ""
+            desc = brief or ((d.get("description") if isinstance(d, dict)
+                              else getattr(d, "description", "")) or "")
         except Exception:
             continue
         if not name:
             continue
         desc = " ".join(str(desc).split())
-        lines.append(f"- {name}: {desc[:150]}" if desc else f"- {name}")
+        lines.append(f"- {name}: {desc[:72]}" if desc else f"- {name}")
     return "\n".join(lines)
 
 
