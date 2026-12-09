@@ -919,4 +919,38 @@ def save_allowed_roots(roots: list[str | Path]) -> None:
     _patch_config(allowed_roots=cleaned)
 
 
+# ── World Intelligence Globe (G1) ────────────────────────────────────────────
+
+DEFAULT_WORLD_NEWS_LANG: str = "es-419"
+DEFAULT_WORLD_QUAKE_ALERTS: bool = False
+
+
+def get_world_news_lang() -> str:
+    """Return preferred language code for World Intel Google News feeds."""
+    raw = str(load_api_keys().get("world_news_lang") or "").strip()
+    return raw if raw else DEFAULT_WORLD_NEWS_LANG
+
+
+def save_world_news_lang(lang: str) -> None:
+    """Persist preferred World Intel news language in config/api_keys.json."""
+    cleaned = str(lang or "").strip() or DEFAULT_WORLD_NEWS_LANG
+    _patch_config(world_news_lang=cleaned)
+
+
+def get_world_quake_alerts() -> bool:
+    """Return whether background M4.5+ earthquake polling is enabled (default False)."""
+    raw = load_api_keys().get("world_quake_alerts")
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    return DEFAULT_WORLD_QUAKE_ALERTS
+
+
+def save_world_quake_alerts(enabled: bool) -> None:
+    """Persist World Intel background quake alert flag in config/api_keys.json."""
+    _patch_config(world_quake_alerts=bool(enabled))
+
+
+
 

@@ -20,6 +20,7 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 memory/long_term.json
 memory/pending_session.json
 memory/backups/
+memory/world_cache/
 memory/*.db
 
 # ── Python build noise ────────────────────────────────────────────────────────
