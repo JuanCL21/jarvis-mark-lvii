@@ -13,14 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
 
 from core.world_intel.cache import WorldCache
-from core.world_intel.countries import get_country, get_local_time
+from core.world_intel.countries import get_country, get_local_time, haversine_km
 from core.world_intel.geo import (
     NEARBY_BORDER_KM,
     enrich_event_country,
@@ -43,6 +45,152 @@ from memory import config_manager
 VALID_LAYER_KINDS = frozenset({"quake", "disaster", "conflict"})
 QUAKE_ALERT_INTERVAL_SECS = 300.0
 QUAKE_ALERT_MIN_MAG = 4.5
+DEDUP_MAX_DIST_KM = 50.0
+DEDUP_MAX_TIME_DIFF_SECS = 600.0
+DEDUP_MAX_MAG_DIFF = 0.3
+
+_MAG_RE = re.compile(
+    r"(?:magnitude\s*|(?<![a-zA-Z])m\s*)(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*m(?![a-zA-Z])",
+    re.IGNORECASE,
+)
+
+
+def extract_event_magnitude(ev: dict[str, Any]) -> float | None:
+    """Extract earthquake magnitude from severity_text, title, or summary."""
+    for field in ("severity_text", "title", "summary"):
+        text = str(ev.get(field) or "")
+        if not text:
+            continue
+        m = _MAG_RE.search(text)
+        if m:
+            raw = m.group(1) or m.group(2)
+            try:
+                val = float(raw)
+                if 0.0 < val <= 10.5:
+                    return val
+            except ValueError:
+                pass
+    return None
+
+
+def _parse_iso_ts(raw: str | None) -> float | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _is_gdacs_eq(ev: dict[str, Any]) -> bool:
+    if ev.get("kind") != "disaster":
+        return False
+    ev_id = str(ev.get("id") or "")
+    return ev_id.startswith("gdacs:EQ_")
+
+
+def _event_sources(ev: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for s in ev.get("sources") or []:
+        sv = str(s or "").strip().lower()
+        if sv and sv not in out:
+            out.append(sv)
+    main = str(ev.get("source") or "").strip().lower()
+    if main and main not in out:
+        out.insert(0, main)
+    return out
+
+
+def deduplicate_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Merge GDACS EQ events with matching USGS/EMSC quakes (<=50km, <=10min, |dMag|<=0.3).
+
+    Keeps the GDACS disaster event (preserving GDACS alert level and disaster kind/marker)
+    and aggregates all matched sources into event['sources'].
+    """
+    gdacs_eq_indices: list[int] = []
+    quake_indices: list[int] = []
+    for i, ev in enumerate(events):
+        if _is_gdacs_eq(ev):
+            gdacs_eq_indices.append(i)
+        elif ev.get("kind") == "quake":
+            quake_indices.append(i)
+
+    if not gdacs_eq_indices or not quake_indices:
+        return [dict(ev, sources=_event_sources(ev)) for ev in events]
+
+    # Precompute coords/time/mag for quakes
+    quake_meta: dict[int, tuple[float, float, float, float]] = {}
+    for qi in quake_indices:
+        q = events[qi]
+        lat, lon = q.get("lat"), q.get("lon")
+        ts = _parse_iso_ts(q.get("time"))
+        mag = extract_event_magnitude(q)
+        if (
+            isinstance(lat, (int, float))
+            and isinstance(lon, (int, float))
+            and ts is not None
+            and mag is not None
+        ):
+            quake_meta[qi] = (float(lat), float(lon), ts, mag)
+
+    absorbed_quakes: set[int] = set()
+    merged_disasters: dict[int, dict[str, Any]] = {}
+
+    for di in gdacs_eq_indices:
+        d = events[di]
+        d_lat, d_lon = d.get("lat"), d.get("lon")
+        d_ts = _parse_iso_ts(d.get("time"))
+        d_mag = extract_event_magnitude(d)
+        if (
+            not isinstance(d_lat, (int, float))
+            or not isinstance(d_lon, (int, float))
+            or d_ts is None
+            or d_mag is None
+        ):
+            continue
+
+        combined_sources = _event_sources(d)
+        country_iso2 = d.get("country_iso2")
+        matched_any = False
+
+        for qi, (q_lat, q_lon, q_ts, q_mag) in quake_meta.items():
+            if qi in absorbed_quakes:
+                continue
+            if abs(d_ts - q_ts) > DEDUP_MAX_TIME_DIFF_SECS:
+                continue
+            if abs(d_mag - q_mag) > DEDUP_MAX_MAG_DIFF:
+                continue
+            if haversine_km(float(d_lat), float(d_lon), q_lat, q_lon) > DEDUP_MAX_DIST_KM:
+                continue
+            absorbed_quakes.add(qi)
+            matched_any = True
+            for s in _event_sources(events[qi]):
+                if s not in combined_sources:
+                    combined_sources.append(s)
+            if not country_iso2 and events[qi].get("country_iso2"):
+                country_iso2 = events[qi].get("country_iso2")
+
+        if matched_any:
+            merged = dict(d)
+            merged["sources"] = combined_sources
+            if country_iso2:
+                merged["country_iso2"] = country_iso2
+            merged_disasters[di] = merged
+
+    result: list[dict[str, Any]] = []
+    for i, ev in enumerate(events):
+        if i in absorbed_quakes:
+            continue
+        if i in merged_disasters:
+            result.append(merged_disasters[i])
+        else:
+            item = dict(ev)
+            item["sources"] = _event_sources(item)
+            result.append(item)
+    return result
 
 
 def _enrich_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -338,6 +486,7 @@ class WorldIntelService:
             if meta.get("stale"):
                 any_stale = True
 
+        all_events = deduplicate_events(all_events)
         all_events.sort(key=lambda e: e.get("time", ""), reverse=True)
         return {
             "events": all_events,
@@ -403,6 +552,7 @@ class WorldIntelService:
             layer_events.extend(cached_quakes.data or [])
         if cached_disasters is not None:
             layer_events.extend(cached_disasters.data or [])
+        layer_events = deduplicate_events(layer_events)
 
         rates = fx_table.get("rates") or {}
         fx_info = {

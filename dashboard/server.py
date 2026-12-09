@@ -1075,7 +1075,8 @@ class DashboardServer:
             wait = self._throttle.blocked_for(who)
             if wait > 0:
                 return HTMLResponse(
-                    f"<!DOCTYPE html><html><body style='background:#07090f;color:#f87171;"
+                    f"<!DOCTYPE html><html><head><link rel=\"icon\" href=\"data:,\"></head>"
+                    f"<body style='background:#07090f;color:#f87171;"
                     f"font-family:sans-serif;display:flex;align-items:center;justify-content:center;"
                     f"height:100vh;margin:0'><div><h2>Too Many Attempts</h2>"
                     f"<p>Try again in {int(wait) + 1} seconds.</p></div></body></html>",
@@ -1086,6 +1087,7 @@ class DashboardServer:
                 self._throttle.record_failure(who)
                 return HTMLResponse("""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
 <style>
   body{background:#07090f;color:#dde3ed;font-family:sans-serif;
        display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}
@@ -1121,6 +1123,7 @@ class DashboardServer:
             next_js = _json.dumps(target_next)
             return HTMLResponse(f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
 <style>
   body{{background:#07090f;color:#dde3ed;font-family:sans-serif;
        display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}}

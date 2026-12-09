@@ -846,8 +846,11 @@ export function initGlobe() {
     } else {
       const dtype = parseDisasterType(ev);
       const alert = parseAlertLevel(ev);
+      const srcLabel = (Array.isArray(ev.sources) && ev.sources.length
+        ? ev.sources.join(' + ')
+        : (ev.source || 'GDACS')).toUpperCase();
       markerBadgeEl.textContent = `${DISASTER_TYPE_LABELS[dtype] || dtype} · ${alert}`;
-      markerCoordsEl.textContent = `Alerta: ${ev.severity_text || alert} · LAT ${ev.lat?.toFixed(2)}° · LON ${ev.lon?.toFixed(2)}° · Fuente: GDACS`;
+      markerCoordsEl.textContent = `Alerta: ${ev.severity_text || alert} · LAT ${ev.lat?.toFixed(2)}° · LON ${ev.lon?.toFixed(2)}° · Fuente: ${srcLabel}`;
     }
     markerTitleEl.textContent = ev.title || 'Evento';
     markerTimeEl.textContent = `${formatRelativeTime(ev.time)} (${ev.time || ''})`;

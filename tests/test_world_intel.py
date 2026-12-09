@@ -598,5 +598,113 @@ def test_g3_1_geo_assignment_proximity_and_speed(tmp_path):
     assert elapsed_ms < 50.0, f"500 assign_country calls took {elapsed_ms:.2f} ms (limit 50 ms)"
 
 
+def test_g3_2_deduplicate_gdacs_eq_and_usgs_emsc():
+    """G3.2: GDACS EQ + USGS/EMSC within <=50km, <=10min, |dMag|<=0.3 merge into 1 disaster event."""
+    from core.world_intel.service import deduplicate_events
+
+    gdacs_eq = Event(
+        id="gdacs:EQ_145001",
+        source="gdacs",
+        kind="disaster",
+        title="Orange earthquake in Colombia",
+        summary="Magnitude 6.2M, Depth:10km",
+        lat=4.71,
+        lon=-74.07,
+        country_iso2="CO",
+        time="2026-12-09T02:00:00Z",
+        severity=0.65,
+        severity_text="Orange (Magnitude 6.2M, Depth:10km)",
+        url="https://www.gdacs.org/report.aspx?eventid=145001",
+    ).to_dict()
+
+    # Matching USGS quake (~11 km away, +4 min, dMag = 0.2)
+    usgs_match = Event(
+        id="usgs:us7000match",
+        source="usgs",
+        kind="quake",
+        title="M 6.0 - 11 km N of Bogota, Colombia",
+        lat=4.81,
+        lon=-74.07,
+        country_iso2="CO",
+        time="2026-12-09T02:04:00Z",
+        severity=0.67,
+        severity_text="M6.0",
+        url="https://earthquake.usgs.gov/earthquakes/eventpage/us7000match",
+    ).to_dict()
+
+    # Non-matching: too far (>50 km)
+    usgs_far = Event(
+        id="usgs:us7000far",
+        source="usgs",
+        kind="quake",
+        title="M 6.1 - 120 km away",
+        lat=5.80,
+        lon=-74.07,
+        country_iso2="CO",
+        time="2026-12-09T02:02:00Z",
+        severity=0.68,
+        severity_text="M6.1",
+    ).to_dict()
+
+    # Non-matching: too far in time (>10 min)
+    usgs_late = Event(
+        id="usgs:us7000late",
+        source="usgs",
+        kind="quake",
+        title="M 6.2 - 15 min later",
+        lat=4.72,
+        lon=-74.07,
+        country_iso2="CO",
+        time="2026-12-09T02:15:00Z",
+        severity=0.70,
+        severity_text="M6.2",
+    ).to_dict()
+
+    # Non-matching: magnitude diff > 0.3
+    emsc_diff_mag = Event(
+        id="emsc:em7000mag",
+        source="emsc",
+        kind="quake",
+        title="M 5.6 - Bogota",
+        lat=4.71,
+        lon=-74.07,
+        country_iso2="CO",
+        time="2026-12-09T02:01:00Z",
+        severity=0.60,
+        severity_text="M5.6",
+    ).to_dict()
+
+    merged = deduplicate_events([gdacs_eq, usgs_match, usgs_far, usgs_late, emsc_diff_mag])
+    ids = [e["id"] for e in merged]
+    assert "gdacs:EQ_145001" in ids
+    assert "usgs:us7000match" not in ids
+    assert "usgs:us7000far" in ids
+    assert "usgs:us7000late" in ids
+    assert "emsc:em7000mag" in ids
+
+    eq_merged = next(e for e in merged if e["id"] == "gdacs:EQ_145001")
+    assert eq_merged["kind"] == "disaster"
+    assert eq_merged["severity_text"].startswith("Orange")
+    assert eq_merged["sources"] == ["gdacs", "usgs"]
+
+
+def test_g3_3_auto_login_silences_favicon():
+    """G3.3: /auto-login HTML responses include inline empty favicon data URI."""
+    srv = ds.DashboardServer()
+    tc = TestClient(srv.app, client=("127.0.0.1", 50000))
+
+    # Expired/invalid key (401)
+    r_401 = tc.get("/auto-login?key=BADKEY99&next=/globe")
+    assert r_401.status_code == 401
+    assert '<link rel="icon" href="data:,">' in r_401.text
+
+    # Valid key (200)
+    k = srv.new_key(expiry_secs=60, loopback_only=True)
+    r_200 = tc.get(f"/auto-login?key={k}&next=/globe")
+    assert r_200.status_code == 200
+    assert '<link rel="icon" href="data:,">' in r_200.text
+
+
+
 
 

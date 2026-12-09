@@ -93,6 +93,7 @@ class Event:
     severity: float = 0.0
     severity_text: str = ""
     url: str = ""
+    sources: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.title = truncate_summary(self.title, max_len=240)
@@ -102,11 +103,21 @@ class Event:
         self.severity_text = str(self.severity_text or "").strip()
         self.time = to_utc_iso(self.time) if self.time else to_utc_iso(None)
         self.url = str(self.url or "").strip()
+        cleaned_sources: list[str] = []
+        for s in self.sources or []:
+            sv = str(s or "").strip().lower()
+            if sv and sv not in cleaned_sources:
+                cleaned_sources.append(sv)
+        src_main = str(self.source or "").strip().lower()
+        if src_main and src_main not in cleaned_sources:
+            cleaned_sources.insert(0, src_main)
+        self.sources = cleaned_sources
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "source": self.source,
+            "sources": list(self.sources),
             "kind": self.kind,
             "title": self.title,
             "summary": self.summary,
@@ -134,6 +145,7 @@ class Event:
             severity=float(data.get("severity", 0.0)),
             severity_text=str(data.get("severity_text", "")),
             url=str(data.get("url", "")),
+            sources=list(data.get("sources") or []),
         )
 
 

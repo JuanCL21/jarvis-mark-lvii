@@ -60,7 +60,10 @@ def parse_gdacs_geojson(payload: dict[str, Any]) -> list[Event]:
 
         title = str(props.get("name") or props.get("eventname") or f"GDACS {ev_type} {ev_id}").strip()
         summary = str(props.get("description") or title).strip()
-        when = props.get("datemodified") or props.get("fromdate") or props.get("todate")
+        if ev_type == "EQ":
+            when = props.get("fromdate") or props.get("datemodified") or props.get("todate")
+        else:
+            when = props.get("datemodified") or props.get("fromdate") or props.get("todate")
 
         events.append(
             Event(
