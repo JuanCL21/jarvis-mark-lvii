@@ -276,10 +276,11 @@ class WorldIntelService:
         )
 
     async def get_country_news(
-        self, iso2: str, *, lang: str | None = None
+        self, iso2: str, *, lang: str | None = None, native: bool = False
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         code = normalize_iso2(iso2) or iso2.strip().upper()
         use_lang = (lang or config_manager.get_world_news_lang() or "es-419").strip()
+        suffix = "native" if native else use_lang
 
         async def _do_fetch() -> tuple[list[dict[str, Any]], str]:
             events = await self.gnews.fetch(
@@ -287,11 +288,12 @@ class WorldIntelService:
                 request_fn=self._make_request_fn("gnews"),
                 country_iso2=code,
                 lang=use_lang,
+                native=native,
             )
             return [ev.to_dict() for ev in events[:8]], "gnews"
 
         return await self._fetch_cached(
-            cache_key=f"gnews_country_{code}_{use_lang}",
+            cache_key=f"gnews_country_{code}_{suffix}",
             ttl_seconds=self.gnews.ttl_seconds,
             source_name="gnews",
             fetcher=_do_fetch,
@@ -334,7 +336,9 @@ class WorldIntelService:
             "sources": sources_meta,
         }
 
-    async def get_country_brief(self, iso2: str, *, lang: str | None = None) -> CountryBrief:
+    async def get_country_brief(
+        self, iso2: str, *, lang: str | None = None, native: bool = False
+    ) -> CountryBrief:
         """Assemble a complete CountryBrief for the given ISO2 country code."""
         code = normalize_iso2(iso2)
         if not code:
@@ -352,7 +356,7 @@ class WorldIntelService:
             (fx_table, fx_meta),
             layers_data,
         ) = await asyncio.gather(
-            self.get_country_news(code, lang=lang),
+            self.get_country_news(code, lang=lang, native=native),
             self.get_economy(code),
             self.get_fx_table(),
             self.get_layers(("quake", "disaster")),

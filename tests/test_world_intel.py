@@ -184,17 +184,48 @@ def test_usgs_emsc_gdacs_worldbank_fx_gnews_sources_offline():
     asyncio.run(_run())
 
 
-def test_gnews_url_selection_edition_vs_fallback_and_topic():
+def test_gnews_url_selection_edition_vs_fallback_and_topic(tmp_path):
+    # CO: Spanish edition matches es-419 -> local frontpage es-419
     url_co, mode_co = build_country_news_url("CO", lang="es-419")
     assert mode_co == "edition"
     assert "/rss?hl=es-419&gl=CO&ceid=CO%3Aes-419" in url_co
 
+    # JP: native language (ja) != es-419 -> Spanish search with when:1d
+    url_jp, mode_jp = build_country_news_url("JP", lang="es-419", native=False)
+    assert mode_jp == "search"
+    assert "/rss/search?" in url_jp
+    assert "Jap%C3%B3n%20when%3A1d" in url_jp
+    assert "hl=es-419" in url_jp
+
+    # JP native=True -> local frontpage in Japanese (ja)
+    url_jp_nat, mode_jp_nat = build_country_news_url("JP", lang="es-419", native=True)
+    assert mode_jp_nat == "native_edition"
+    assert "/rss?hl=ja&gl=JP&ceid=JP%3Aja" in url_jp_nat
+
+    # UY: no edition -> search fallback
     url_uy, mode_uy = build_country_news_url("UY", lang="es-419")
     assert mode_uy == "search"
     assert "/rss/search?" in url_uy and "when%3A1d" in url_uy
 
     url_topic = build_topic_news_url("inteligencia artificial", lang="es-419")
     assert "/rss/search?" in url_topic and "when%3A1d" in url_topic
+
+    # Endpoint /api/world/country/JP?native=1 uses native edition URL
+    calls: list[str] = []
+    srv = ds.DashboardServer()
+    srv._world_intel = WorldIntelService(
+        cache_dir=tmp_path, client=_make_mock_client(call_log=calls), backoff_base=0.0
+    )
+    key = srv.new_key(expiry_secs=60)
+    tc = TestClient(srv.app)
+    tok = tc.post("/login", json={"pin": key}).json()["token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    assert tc.get("/api/world/country/JP", headers=headers).status_code == 200
+    assert any("/rss/search?" in u and "Jap%C3%B3n" in u for u in calls)
+    calls.clear()
+    assert tc.get("/api/world/country/JP?native=1", headers=headers).status_code == 200
+    assert any("/rss?hl=ja&gl=JP&ceid=JP%3Aja" in u for u in calls)
 
 
 def test_gdacs_falls_back_to_rss_and_fx_falls_back_to_frankfurter():

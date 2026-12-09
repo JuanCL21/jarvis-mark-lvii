@@ -16,23 +16,47 @@ GNEWS_BASE = "https://news.google.com/rss"
 MAX_ARTICLES = 8
 
 
-def build_country_news_url(iso2: str, lang: str = "es-419") -> tuple[str, str]:
-    """Return (url, mode) for country news: 'edition' if local edition exists else 'search'."""
+def build_country_news_url(
+    iso2: str,
+    lang: str = "es-419",
+    *,
+    native: bool = False,
+) -> tuple[str, str]:
+    """Return (url, mode) for country news.
+
+    - If `native=True` and the country has a Google News edition, returns the
+      local frontpage in its native language (`native_edition`).
+    - If `native=False` and the edition's native language matches `lang`
+      (same primary language tag), returns the local frontpage (`edition`).
+    - Otherwise uses `search?q={name_es}+when:1d` in `lang` (`search`).
+    """
     code = normalize_iso2(iso2) or iso2.strip().upper()
     meta = get_country(code)
     edition = (meta or {}).get("gnews")
     lang_clean = (lang or "es-419").strip()
 
-    if isinstance(edition, dict) and edition.get("gl"):
+    if isinstance(edition, dict) and edition.get("gl") and edition.get("hl"):
         gl = str(edition["gl"]).upper()
-        hl = lang_clean
-        ceid = f"{gl}:{hl}"
-        url = (
-            f"{GNEWS_BASE}?hl={urllib.parse.quote(hl)}"
-            f"&gl={urllib.parse.quote(gl)}"
-            f"&ceid={urllib.parse.quote(ceid)}"
-        )
-        return url, "edition"
+        ed_hl = str(edition["hl"]).strip()
+        if native:
+            ceid = str(edition.get("ceid") or f"{gl}:{ed_hl}")
+            url = (
+                f"{GNEWS_BASE}?hl={urllib.parse.quote(ed_hl)}"
+                f"&gl={urllib.parse.quote(gl)}"
+                f"&ceid={urllib.parse.quote(ceid)}"
+            )
+            return url, "native_edition"
+
+        ed_base = ed_hl.split("-")[0].lower()
+        req_base = lang_clean.split("-")[0].lower()
+        if ed_base == req_base:
+            ceid = f"{gl}:{lang_clean}"
+            url = (
+                f"{GNEWS_BASE}?hl={urllib.parse.quote(lang_clean)}"
+                f"&gl={urllib.parse.quote(gl)}"
+                f"&ceid={urllib.parse.quote(ceid)}"
+            )
+            return url, "edition"
 
     country_name = (meta or {}).get("name_es") or (meta or {}).get("name_en") or code
     q = f"{country_name} when:1d"
@@ -115,6 +139,7 @@ class GoogleNewsSource(Source):
         country_iso2: str | None = None,
         topic: str | None = None,
         lang: str = "es-419",
+        native: bool = False,
         limit: int = MAX_ARTICLES,
         **kwargs: Any,
     ) -> list[Event]:
@@ -123,7 +148,7 @@ class GoogleNewsSource(Source):
             iso = None
         elif country_iso2:
             iso = normalize_iso2(country_iso2)
-            url, _ = build_country_news_url(country_iso2, lang=lang)
+            url, _ = build_country_news_url(country_iso2, lang=lang, native=native)
         else:
             raise ValueError("GoogleNewsSource.fetch requires country_iso2 or topic")
 
