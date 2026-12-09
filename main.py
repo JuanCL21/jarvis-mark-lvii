@@ -2795,6 +2795,13 @@ class JarvisLive:
         )
         set_trim_notifier(self.ui.write_log)
         try:
+            from core.profiles import migrate_legacy_data
+
+            migrate_legacy_data()
+        except Exception as e:
+            print(f"[Profiles] ⚠️ Legacy migration check failed: {e}")
+
+        try:
             backup_memory_files()
         except Exception as e:
             print(f"[Memory] ⚠️ Startup backup failed: {e}")

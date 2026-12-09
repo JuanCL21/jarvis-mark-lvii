@@ -21,6 +21,7 @@ memory/long_term.json
 memory/pending_session.json
 memory/backups/
 memory/world_cache/
+memory/MIGRATED.txt
 memory/*.db
 
 # ── Python build noise ────────────────────────────────────────────────────────

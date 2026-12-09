@@ -80,6 +80,7 @@ class JarvisTray(QObject):
         on_toggle_mute: Callable[[], None],
         on_open_dashboard: Callable[[], None],
         on_quit: Callable[[], None],
+        on_switch_profile: Callable[[], None] | None = None,
         icon_path: Path | None = None,
         assistant_name: str = "JARVIS",
         parent: QObject | None = None,
@@ -90,6 +91,7 @@ class JarvisTray(QObject):
         self._on_toggle_mute = on_toggle_mute
         self._on_open_dashboard = on_open_dashboard
         self._on_quit = on_quit
+        self._on_switch_profile = on_switch_profile
         self._muted = False
         self._window_visible = True
         self._hint_shown = False
@@ -118,6 +120,11 @@ class JarvisTray(QObject):
 
         self._act_dash = self._menu.addAction("Abrir dashboard")
         self._act_dash.triggered.connect(self._on_open_dashboard)
+
+        self._act_switch: Optional[QAction] = None
+        if self._on_switch_profile is not None:
+            self._act_switch = self._menu.addAction("Cambiar de persona")
+            self._act_switch.triggered.connect(self._on_switch_profile)
 
         self._menu.addSeparator()
 

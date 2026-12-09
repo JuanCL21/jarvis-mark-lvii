@@ -34,7 +34,9 @@ DEFAULT_FOCUSES = [
 
 
 def routines_path() -> Path:
-    return _BASE / "memory" / "routines.json"
+    from config import paths as _paths
+
+    return _paths.routines_path()
 
 
 def seed_defaults(engine, brief_enabled: bool) -> None:

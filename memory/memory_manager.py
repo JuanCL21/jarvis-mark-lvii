@@ -9,6 +9,9 @@ from pathlib import Path
 import sys
 
 
+from config import paths as _paths
+
+
 def get_base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -16,8 +19,18 @@ def get_base_dir() -> Path:
 
 
 BASE_DIR         = get_base_dir()
-MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
+_DEFAULT_MEMORY_PATH  = _paths.memory_path()
+_DEFAULT_PENDING_PATH = _paths.pending_session_path()
+MEMORY_PATH: Path     = _DEFAULT_MEMORY_PATH
 _lock            = Lock()
+
+
+def _mem_path() -> Path:
+    return MEMORY_PATH if MEMORY_PATH != _DEFAULT_MEMORY_PATH else _paths.memory_path()
+
+
+def _pending_path() -> Path:
+    return PENDING_SESSION_PATH if PENDING_SESSION_PATH != _DEFAULT_PENDING_PATH else _paths.pending_session_path()
 MAX_VALUE_LENGTH = 380
 
 # ── Why there are two very different numbers here ────────────────────────────
@@ -58,11 +71,12 @@ def _empty_memory() -> dict:
     }
 
 def load_memory() -> dict:
-    if not MEMORY_PATH.exists():
+    mpath = _mem_path()
+    if not mpath.exists():
         return _empty_memory()
     with _lock:
         try:
-            data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
+            data = json.loads(mpath.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 base = _empty_memory()
                 for key in base:
@@ -157,9 +171,14 @@ def backup_memory_files(
     """Create at most one daily backup per file for ``long_term.json`` and
     ``routines.json`` inside ``memory/backups/``, keeping the latest ``keep_days``.
     """
-    bdir = backup_dir if backup_dir is not None else (MEMORY_PATH.parent / "backups")
+    mpath = _mem_path()
+    custom = MEMORY_PATH != _DEFAULT_MEMORY_PATH
+    bdir = backup_dir if backup_dir is not None else (
+        (MEMORY_PATH.parent / "backups") if custom else _paths.backups_dir()
+    )
     day = today or datetime.now().strftime("%Y-%m-%d")
-    sources = (MEMORY_PATH, MEMORY_PATH.parent / "routines.json")
+    rpath = (MEMORY_PATH.parent / "routines.json") if custom else _paths.routines_path()
+    sources = (mpath, rpath)
     created: list[Path] = []
 
     with _lock:
@@ -206,7 +225,7 @@ def save_memory(memory: dict) -> None:
         return
     memory = _trim_to_limit(memory)
     with _lock:
-        _atomic_write_json(MEMORY_PATH, memory)
+        _atomic_write_json(_mem_path(), memory)
 
 
 def _truncate_value(val: str) -> str:
@@ -527,7 +546,7 @@ def save_session_summary(summary: str, language: str = "") -> None:
     sessions.append(entry)
     memory["sessions"] = sessions[-_SESSION_MAX:]
     with _lock:
-        _atomic_write_json(MEMORY_PATH, memory)
+        _atomic_write_json(_mem_path(), memory)
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
 
 
@@ -536,24 +555,25 @@ def pop_last_session() -> dict | None:
     Return AND remove the most recent session entry.
     Calling this consumes the entry so it is never repeated in future briefings.
     """
+    mpath = _mem_path()
     with _lock:
-        if not MEMORY_PATH.exists():
+        if not mpath.exists():
             return None
         try:
-            memory   = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
+            memory   = json.loads(mpath.read_text(encoding="utf-8"))
             sessions = memory.get("sessions", [])
             if not isinstance(sessions, list) or not sessions:
                 return None
             entry = sessions.pop()          # remove the last entry
             memory["sessions"] = sessions
-            _atomic_write_json(MEMORY_PATH, memory)
+            _atomic_write_json(mpath, memory)
             return entry
         except Exception as e:
             print(f"[Memory] ⚠️ pop_last_session error: {e}")
             return None
 
 
-PENDING_SESSION_PATH = MEMORY_PATH.parent / "pending_session.json"
+PENDING_SESSION_PATH: Path = _DEFAULT_PENDING_PATH
 
 
 def save_pending_session(turns: list[str], language: str = "") -> None:
@@ -569,7 +589,7 @@ def save_pending_session(turns: list[str], language: str = "") -> None:
                 "language": language or "",
                 "turns": cleaned,
             }
-            _atomic_write_json(PENDING_SESSION_PATH, payload)
+            _atomic_write_json(_pending_path(), payload)
             print(f"[Memory] Saved raw session ({len(cleaned)} turns) for next startup summary.")
         except Exception as e:
             print(f"[Memory] ⚠️ save_pending_session error: {e}")
@@ -577,12 +597,13 @@ def save_pending_session(turns: list[str], language: str = "") -> None:
 
 def pop_pending_session() -> dict | None:
     """Load and remove any pending raw session saved on a previous exit."""
+    ppath = _pending_path()
     with _lock:
-        if not PENDING_SESSION_PATH.exists():
+        if not ppath.exists():
             return None
         try:
-            data = json.loads(PENDING_SESSION_PATH.read_text(encoding="utf-8"))
-            PENDING_SESSION_PATH.unlink(missing_ok=True)
+            data = json.loads(ppath.read_text(encoding="utf-8"))
+            ppath.unlink(missing_ok=True)
             return data if isinstance(data, dict) else None
         except Exception as e:
             print(f"[Memory] ⚠️ pop_pending_session error: {e}")

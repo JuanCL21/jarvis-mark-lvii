@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.on_interrupt      = None   # callable: () -> None — stop JARVIS mid-speech
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
+        self.on_switch_profile = None   # callable: () -> None — switch active person profile (B1.1)
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
         self.get_plugins       = None   # callable: () -> list[dict], set by JarvisLive
         self.get_plugin_settings = None # callable: () -> list[dict] settings schemas, set by JarvisLive
@@ -399,6 +400,7 @@ class MainWindow(QMainWindow):
                 on_toggle_mute=self._toggle_mute,
                 on_open_dashboard=self._open_dashboard_in_browser,
                 on_quit=self.request_real_quit,
+                on_switch_profile=self._trigger_switch_profile,
                 assistant_name=self._assistant_name,
                 parent=self,
             )
@@ -2493,6 +2495,30 @@ class MainWindow(QMainWindow):
         """Perform a real fast clean shutdown (bypasses close-to-tray)."""
         self._real_quit = True
         self.close()
+
+    def _trigger_switch_profile(self) -> None:
+        """Show profile selector ('¿Quién eres?') and notify callback on switch (B1.1)."""
+        from core.profiles import list_profiles
+        from gui.overlays import ProfileSelectorDialog
+
+        profs = list_profiles()
+        if not profs:
+            self._log.append_log("SYS: No hay perfiles adicionales configurados.")
+            return
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        cw = self.centralWidget()
+        dlg = ProfileSelectorDialog(profs, parent=cw)
+        dlg.setGeometry((cw.width() - 380) // 2, (cw.height() - 340) // 2, 380, 340)
+
+        def _on_sel(pid: str) -> None:
+            self._log.append_log(f"SYS: Perfil cambiado a '{pid}'.")
+            if self.on_switch_profile:
+                self.on_switch_profile()
+
+        dlg.selected.connect(_on_sel)
+        dlg.show()
 
     def _toggle_brief(self):
         from memory.config_manager import get_brief_enabled, save_brief_enabled

@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from config import paths as _paths
+
 _BASE_DIR = Path(__file__).resolve().parent.parent.parent
-DEFAULT_CACHE_DIR = _BASE_DIR / "memory" / "world_cache"
+DEFAULT_CACHE_DIR: Path | None = None
 _SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
@@ -28,7 +30,12 @@ class WorldCache:
     """Two-tier cache: RAM dict + JSON snapshots on disk under memory/world_cache/."""
 
     def __init__(self, cache_dir: Path | str | None = None) -> None:
-        self.cache_dir = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
+        if cache_dir is not None:
+            self.cache_dir = Path(cache_dir)
+        elif DEFAULT_CACHE_DIR is not None:
+            self.cache_dir = Path(DEFAULT_CACHE_DIR)
+        else:
+            self.cache_dir = _paths.world_cache_dir()
         self._mem: dict[str, CacheEntry] = {}
 
     def _path_for(self, key: str) -> Path:

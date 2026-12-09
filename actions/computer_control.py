@@ -40,9 +40,14 @@ def _base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+from config import paths as _paths
+
 _BASE         = _base_dir()
 _CONFIG_PATH  = _BASE / "config" / "api_keys.json"
-_MEMORY_PATH  = _BASE / "memory" / "long_term.json"
+
+
+def _memory_file() -> Path:
+    return _paths.memory_path()
 
 def _load_config() -> dict:
     try:
@@ -166,8 +171,9 @@ def _random_data(data_type: str) -> str:
 def _user_profile() -> dict:
     """Read identity fields from long-term memory."""
     try:
-        if _MEMORY_PATH.exists():
-            data     = json.loads(_MEMORY_PATH.read_text(encoding="utf-8"))
+        mpath = _memory_file()
+        if mpath.exists():
+            data     = json.loads(mpath.read_text(encoding="utf-8"))
             identity = data.get("identity", {})
             return {k: v.get("value", "") for k, v in identity.items()}
     except Exception:

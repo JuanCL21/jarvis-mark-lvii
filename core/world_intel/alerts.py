@@ -32,9 +32,11 @@ from core.world_intel.service import (
 )
 from memory import config_manager
 
+from config import paths as _paths
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_ALERTED_FILE = _REPO_ROOT / "memory" / "world_cache" / "alerted.json"
-DEFAULT_ROUTINES_FILE = _REPO_ROOT / "memory" / "routines.json"
+DEFAULT_ALERTED_FILE: Path | None = None
+DEFAULT_ROUTINES_FILE: Path | None = None
 
 QUAKE_POLL_INTERVAL_SECS = 120.0     # 2 min
 DISASTER_POLL_INTERVAL_SECS = 600.0  # 10 min
@@ -230,7 +232,11 @@ def is_quiet_hours(
     routines_file: Path | str | None = None,
 ) -> bool:
     """Return True if `now` falls inside the configured quiet_hours window (memory/routines.json)."""
-    path = Path(routines_file) if routines_file is not None else DEFAULT_ROUTINES_FILE
+    path = (
+        Path(routines_file)
+        if routines_file is not None
+        else (DEFAULT_ROUTINES_FILE if DEFAULT_ROUTINES_FILE is not None else _paths.routines_path())
+    )
     if not path.exists():
         return False
     try:
@@ -263,7 +269,11 @@ class AlertDedupStore:
         *,
         retention_seconds: float = ALERTED_RETENTION_SECS,
     ) -> None:
-        self.path = Path(path) if path is not None else DEFAULT_ALERTED_FILE
+        self.path = (
+            Path(path)
+            if path is not None
+            else (DEFAULT_ALERTED_FILE if DEFAULT_ALERTED_FILE is not None else _paths.alerted_path())
+        )
         self.retention_seconds = float(retention_seconds)
         self._lock = threading.Lock()
         self._events: dict[str, float] = {}

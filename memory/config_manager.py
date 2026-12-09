@@ -14,7 +14,20 @@ def get_base_dir() -> Path:
 BASE_DIR    = get_base_dir()
 CONFIG_DIR  = BASE_DIR / "config"
 CONFIG_FILE = CONFIG_DIR / "api_keys.json"
+_DEFAULT_CONFIG_FILE = CONFIG_FILE
 ENV_FILE    = BASE_DIR / ".env"
+
+
+def _use_profile_store() -> bool:
+    """True when running against the real install config and an active profile.json exists."""
+    if CONFIG_FILE != _DEFAULT_CONFIG_FILE:
+        return False
+    try:
+        from config import paths as _paths
+
+        return _paths.profile_config_path().is_file()
+    except Exception:
+        return False
 
 
 def _load_dotenv_once() -> None:
@@ -196,6 +209,10 @@ def _normalize_language(code: str | None) -> str:
 
 def get_assistant_language() -> str:
     """Return the configured assistant language code ('en' or 'es')."""
+    if _use_profile_store():
+        from core.profiles import load_profile
+
+        return _normalize_language(load_profile().get("assistant_language") or "es")
     return _normalize_language(load_api_keys().get("assistant_language"))
 
 
@@ -927,13 +944,23 @@ DEFAULT_WORLD_QUAKE_ALERTS: bool = False
 
 def get_world_news_lang() -> str:
     """Return preferred language code for World Intel Google News feeds."""
+    if _use_profile_store():
+        from core.profiles import load_profile
+
+        raw = str(load_profile().get("world_news_lang") or "").strip()
+        return raw if raw else DEFAULT_WORLD_NEWS_LANG
     raw = str(load_api_keys().get("world_news_lang") or "").strip()
     return raw if raw else DEFAULT_WORLD_NEWS_LANG
 
 
 def save_world_news_lang(lang: str) -> None:
-    """Persist preferred World Intel news language in config/api_keys.json."""
+    """Persist preferred World Intel news language in profile or config/api_keys.json."""
     cleaned = str(lang or "").strip() or DEFAULT_WORLD_NEWS_LANG
+    if _use_profile_store():
+        from core.profiles import patch_profile
+
+        patch_profile(world_news_lang=cleaned)
+        return
     _patch_config(world_news_lang=cleaned)
 
 
@@ -977,6 +1004,13 @@ def get_world_alerts() -> list[dict]:
     Automatically migrates legacy ``world_quake_alerts: true`` into an equivalent
     rule in ``world_alerts``.
     """
+    if _use_profile_store():
+        from core.profiles import load_profile
+
+        raw = load_profile().get("world_alerts")
+        if isinstance(raw, list):
+            return [dict(r) for r in raw if isinstance(r, dict)]
+        return []
     data = load_api_keys()
     raw = data.get("world_alerts")
     if isinstance(raw, list):
@@ -988,10 +1022,16 @@ def get_world_alerts() -> list[dict]:
 
 @_locked
 def save_world_alerts(rules: list[dict]) -> None:
-    """Persist standing world alert rules in config/api_keys.json."""
+    """Persist standing world alert rules in profile or config/api_keys.json."""
+    cleaned = [dict(r) for r in (rules or []) if isinstance(r, dict)]
+    if _use_profile_store():
+        from core.profiles import patch_profile
+
+        patch_profile(world_alerts=cleaned)
+        return
     ensure_config_dir()
     data = _read_for_write()
-    data["world_alerts"] = [dict(r) for r in (rules or []) if isinstance(r, dict)]
+    data["world_alerts"] = cleaned
     data.pop("world_quake_alerts", None)
     _write_config(data)
 
@@ -1073,6 +1113,16 @@ def mask_ntfy_topic(topic: str | None) -> str:
 @_locked
 def rotate_ntfy_topic() -> str:
     """Atomically generate and persist a brand-new ntfy topic, invalidating the old one."""
+    if _use_profile_store():
+        from core.profiles import load_profile, patch_profile
+
+        ntfy = dict(load_profile().get("ntfy") or {})
+        old = str(ntfy.get("topic") or "").strip()
+        topic = generate_ntfy_topic()
+        while topic == old:
+            topic = generate_ntfy_topic()
+        patch_profile(ntfy={"topic": topic})
+        return topic
     data = _read_for_write()
     old = str(data.get("ntfy_topic") or "").strip()
     topic = generate_ntfy_topic()
@@ -1086,6 +1136,13 @@ def rotate_ntfy_topic() -> str:
 
 def get_ntfy_server() -> str:
     """Return configured ntfy server base URL without trailing slash (default https://ntfy.sh)."""
+    if _use_profile_store():
+        from core.profiles import load_profile
+
+        raw = str((load_profile().get("ntfy") or {}).get("server") or "").strip().rstrip("/")
+        if raw.startswith("https://") or raw.startswith("http://"):
+            return raw
+        return DEFAULT_NTFY_SERVER
     raw = str(load_api_keys().get("ntfy_server") or "").strip().rstrip("/")
     if raw.startswith("https://") or raw.startswith("http://"):
         return raw
@@ -1094,6 +1151,15 @@ def get_ntfy_server() -> str:
 
 @_locked
 def _ensure_ntfy_topic_locked() -> str:
+    if _use_profile_store():
+        from core.profiles import load_profile, patch_profile
+
+        existing = str((load_profile().get("ntfy") or {}).get("topic") or "").strip()
+        if existing:
+            return existing
+        topic = generate_ntfy_topic()
+        patch_profile(ntfy={"topic": topic})
+        return topic
     data = _read_for_write()
     existing = str(data.get("ntfy_topic") or "").strip()
     if existing:
@@ -1107,7 +1173,12 @@ def _ensure_ntfy_topic_locked() -> str:
 
 def get_ntfy_topic(*, create: bool = True) -> str:
     """Return configured ntfy topic; auto-generates and persists one on first use if create=True."""
-    existing = str(load_api_keys().get("ntfy_topic") or "").strip()
+    if _use_profile_store():
+        from core.profiles import load_profile
+
+        existing = str((load_profile().get("ntfy") or {}).get("topic") or "").strip()
+    else:
+        existing = str(load_api_keys().get("ntfy_topic") or "").strip()
     if existing:
         return existing
     if not create:
@@ -1117,6 +1188,10 @@ def get_ntfy_topic(*, create: bool = True) -> str:
 
 def get_ntfy_token() -> str:
     """Return optional ntfy Bearer token (empty string if unset)."""
+    if _use_profile_store():
+        from core.profiles import load_profile
+
+        return str((load_profile().get("ntfy") or {}).get("token") or "").strip()
     return str(load_api_keys().get("ntfy_token") or "").strip()
 
 

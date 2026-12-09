@@ -2097,4 +2097,79 @@ class PhoneAlertsOverlay(QWidget):
         self.closed.emit()
 
 
+class ProfileSelectorDialog(QWidget):
+    """Simple startup / tray-switch profile selector ('¿Quién eres?') with optional PIN (B1.1)."""
+
+    selected = pyqtSignal(str)
+
+    def __init__(self, profiles: list[dict], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("J.A.R.V.I.S — ¿Quién eres?")
+        self.setMinimumSize(380, 320)
+        self.setStyleSheet(f"""
+            ProfileSelectorDialog {{
+                background: {C.PANEL};
+                border: {UI_BORDER_W}px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+            }}
+        """)
+        self._profiles = list(profiles)
+        self._selected_pid: str | None = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 20)
+        lay.setSpacing(10)
+
+        title = QLabel("¿Quién eres?")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setFont(hud_font(15, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(title)
+
+        self._err_lbl = QLabel("")
+        self._err_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._err_lbl.setFont(hud_font(9))
+        self._err_lbl.setStyleSheet("color: #f87171; background: transparent;")
+        lay.addWidget(self._err_lbl)
+
+        self._pin_input = QLineEdit()
+        self._pin_input.setPlaceholderText("PIN (solo si tu perfil tiene PIN)")
+        self._pin_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._pin_input.setFixedHeight(32)
+        self._pin_input.setStyleSheet(f"""
+            QLineEdit {{
+                background: {C.PANEL2};
+                color: {C.PRI};
+                border: 1px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+                padding: 4px 10px;
+            }}
+        """)
+        lay.addWidget(self._pin_input)
+
+        for prof in self._profiles:
+            pid = str(prof.get("id") or "")
+            name = str(prof.get("display_name") or pid.capitalize())
+            lock_tag = "  🔒" if prof.get("pin_hash") else ""
+            btn = QPushButton(f"{name}{lock_tag}")
+            btn.setFixedHeight(44)
+            btn.setFont(hud_font(12, QFont.Weight.Bold))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(btn_css("primary"))
+            btn.clicked.connect(lambda _checked=False, p=pid: self._choose(p))
+            lay.addWidget(btn)
+
+    def _choose(self, pid: str) -> None:
+        from core.profiles import select_profile
+
+        ok, err = select_profile(pid, pin=self._pin_input.text())
+        if not ok:
+            self._err_lbl.setText(err)
+            return
+        self._selected_pid = pid
+        self.selected.emit(pid)
+        self.hide()
+
+
+
 

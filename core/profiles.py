@@ -1,0 +1,412 @@
+"""core/profiles.py — Per-person profiles, PIN auth (PBKDF2), and safe legacy migration (B1.1/B1.2)."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import shutil
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from config import paths
+
+_PROFILE_IO_LOCK = threading.RLock()
+_PBKDF2_ITERS = 200_000
+
+# B1.2: Tool permission templates
+HOGAR_ACTION_TOOLS: tuple[str, ...] = (
+    "web_search",
+    "world_intel",
+    "reminder",
+    "routines",
+    "open_app",
+    "video_player",
+    "youtube_video",
+    "weather_report",
+    "computer_settings",
+    "send_message",
+    "background_tasks",
+)
+
+HOGAR_INLINE_TOOLS: tuple[str, ...] = (
+    "save_memory",
+    "recall_memory",
+    "undo",
+    "screen_process",
+    "close_camera",
+    "shutdown_jarvis",
+)
+
+HOGAR_TOOLS_ENABLED: list[str] = list(HOGAR_ACTION_TOOLS) + list(HOGAR_INLINE_TOOLS)
+
+# Sub-action restrictions for "hogar" profile
+HOGAR_BLOCKED_COMPUTER_SETTINGS_ACTIONS = frozenset({"restart", "shutdown", "toggle_wifi"})
+HOGAR_ALLOWED_BACKGROUND_AGENTS = frozenset({"researcher"})
+
+_PERSONAL_CONFIG_KEYS = (
+    "assistant_language",
+    "voice",
+    "hud_style",
+    "close_to_tray",
+    "autostart",
+    "quiet_hours",
+    "world_alerts",
+    "world_news_lang",
+)
+
+
+def default_profile_dict(pid: str, *, display_name: str = "", ui_mode: str = "tecnico") -> dict[str, Any]:
+    clean_id = paths.sanitize_profile_id(pid)
+    mode = "hogar" if str(ui_mode or "").strip().lower() == "hogar" else "tecnico"
+    return {
+        "id": clean_id,
+        "display_name": display_name.strip() or clean_id.capitalize(),
+        "user_name": display_name.strip() or clean_id.capitalize(),
+        "assistant_language": "es",
+        "voice": "ef_dora",
+        "ui_mode": mode,
+        "hud_style": "default",
+        "close_to_tray": True,
+        "autostart": False,
+        "quiet_hours": "",
+        "tools_enabled": list(HOGAR_TOOLS_ENABLED) if mode == "hogar" else None,
+        "world_alerts": [],
+        "ntfy": {
+            "server": "https://ntfy.sh",
+            "topic": "",
+            "token": "",
+        },
+        "world_news_lang": "es-419",
+        "pin_hash": "",
+    }
+
+
+def hash_pin(pin: str) -> str:
+    """Hash a numeric/text PIN with PBKDF2-HMAC-SHA256 and a random 16-byte salt."""
+    raw = str(pin or "").strip()
+    if not raw:
+        return ""
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", raw.encode("utf-8"), salt, _PBKDF2_ITERS)
+    return f"pbkdf2_sha256${_PBKDF2_ITERS}${salt.hex()}${dk.hex()}"
+
+
+def verify_pin(pin: str, pin_hash: str | None) -> bool:
+    """Constant-time verification of a PIN against a PBKDF2 hash."""
+    stored = str(pin_hash or "").strip()
+    if not stored:
+        return True
+    parts = stored.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iters = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+    except ValueError:
+        return False
+    dk = hashlib.pbkdf2_hmac("sha256", str(pin or "").strip().encode("utf-8"), salt, iters)
+    return hmac.compare_digest(dk, expected)
+
+
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    payload = json.dumps(data, indent=2, ensure_ascii=False)
+    tmp.write_text(payload, encoding="utf-8")
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
+
+
+def list_profiles() -> list[dict[str, Any]]:
+    """Return all configured profiles sorted by display_name."""
+    root = paths.profiles_root()
+    if not root.is_dir():
+        return []
+    found: list[dict[str, Any]] = []
+    for sub in sorted(root.iterdir()):
+        if not sub.is_dir():
+            continue
+        cfg = sub / "profile.json"
+        if not cfg.is_file():
+            continue
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                merged = default_profile_dict(
+                    sub.name,
+                    display_name=str(data.get("display_name") or sub.name.capitalize()),
+                    ui_mode=str(data.get("ui_mode") or "tecnico"),
+                )
+                merged.update(data)
+                merged["id"] = paths.sanitize_profile_id(str(merged.get("id") or sub.name))
+                found.append(merged)
+        except Exception:
+            continue
+    found.sort(key=lambda p: str(p.get("display_name") or p.get("id") or "").lower())
+    return found
+
+
+def load_profile(pid: str | None = None) -> dict[str, Any]:
+    """Load profile.json for `pid` (or active profile), merging defaults."""
+    use_pid = paths.sanitize_profile_id(pid) if pid else paths.active_profile_id()
+    cfg_path = paths.profile_config_path(use_pid)
+    with _PROFILE_IO_LOCK:
+        if cfg_path.is_file():
+            try:
+                raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    base = default_profile_dict(
+                        use_pid,
+                        display_name=str(raw.get("display_name") or use_pid.capitalize()),
+                        ui_mode=str(raw.get("ui_mode") or "tecnico"),
+                    )
+                    base.update(raw)
+                    if not isinstance(base.get("ntfy"), dict):
+                        base["ntfy"] = {"server": "https://ntfy.sh", "topic": "", "token": ""}
+                    base["id"] = use_pid
+                    return base
+            except Exception:
+                pass
+    return default_profile_dict(use_pid)
+
+
+def save_profile(profile: dict[str, Any], pid: str | None = None) -> dict[str, Any]:
+    """Atomically save profile.json for `pid` (or active profile)."""
+    use_pid = paths.sanitize_profile_id(pid or profile.get("id") or paths.active_profile_id())
+    merged = default_profile_dict(
+        use_pid,
+        display_name=str(profile.get("display_name") or use_pid.capitalize()),
+        ui_mode=str(profile.get("ui_mode") or "tecnico"),
+    )
+    merged.update(profile)
+    merged["id"] = use_pid
+    with _PROFILE_IO_LOCK:
+        _atomic_write_json(paths.profile_config_path(use_pid), merged)
+    return merged
+
+
+def patch_profile(pid: str | None = None, **updates: Any) -> dict[str, Any]:
+    """Atomically update fields in the target profile's profile.json."""
+    with _PROFILE_IO_LOCK:
+        prof = load_profile(pid)
+        for k, v in updates.items():
+            if k == "ntfy" and isinstance(v, dict):
+                cur = dict(prof.get("ntfy") or {})
+                cur.update(v)
+                prof["ntfy"] = cur
+            else:
+                prof[k] = v
+        return save_profile(prof, pid=prof["id"])
+
+
+def create_profile(
+    pid: str,
+    display_name: str,
+    *,
+    ui_mode: str = "hogar",
+    user_name: str = "",
+    pin: str = "",
+    assistant_language: str = "es",
+    **extra: Any,
+) -> dict[str, Any]:
+    """Create a brand-new isolated profile directory with profile.json and USER.md."""
+    clean_id = paths.sanitize_profile_id(pid)
+    prof = default_profile_dict(clean_id, display_name=display_name, ui_mode=ui_mode)
+    prof["user_name"] = user_name.strip() or display_name.strip() or clean_id.capitalize()
+    prof["assistant_language"] = str(assistant_language or "es").strip() or "es"
+    if pin:
+        prof["pin_hash"] = hash_pin(pin)
+    prof.update(extra)
+    saved = save_profile(prof, pid=clean_id)
+
+    pdir = paths.profile_dir(clean_id)
+    for sub in ("tasks", "backups", "logs"):
+        (pdir / sub).mkdir(parents=True, exist_ok=True)
+
+    u_md = paths.user_md_path(clean_id)
+    if not u_md.exists():
+        u_md.write_text(
+            f"# {saved['display_name']}\n\n"
+            f"- **Nombre:** {saved['user_name']}\n"
+            f"- **Cómo hablarle:** Tono respetuoso, claro y breve en español.\n"
+            f"- **Intereses:**\n"
+            f"- **Proyectos:**\n"
+            f"- **Preferencias:**\n",
+            encoding="utf-8",
+        )
+    return saved
+
+
+def needs_profile_selector() -> bool:
+    """Return True when more than 1 profile exists under this Windows user."""
+    return len(list_profiles()) > 1
+
+
+def select_profile(pid: str, *, pin: str = "") -> tuple[bool, str]:
+    """Validate optional PIN and switch the active profile."""
+    clean_id = paths.sanitize_profile_id(pid)
+    cfg = paths.profile_config_path(clean_id)
+    if not cfg.is_file():
+        return False, f"Perfil '{clean_id}' no encontrado."
+    prof = load_profile(clean_id)
+    if prof.get("pin_hash") and not verify_pin(pin, prof.get("pin_hash")):
+        return False, "PIN incorrecto."
+    paths.set_active_profile(clean_id)
+    return True, ""
+
+
+def is_tool_allowed(tool_name: str, profile: dict[str, Any] | None = None) -> bool:
+    """Return True if `tool_name` is allowed by the active/given profile (B1.2)."""
+    prof = profile if profile is not None else load_profile()
+    allowed = prof.get("tools_enabled")
+    if allowed is None:
+        return True  # tecnico / unrestricted
+    return str(tool_name or "").strip() in set(allowed)
+
+
+def check_tool_sub_permission(
+    tool_name: str,
+    parameters: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Enforce profile-level tool and sub-action permissions (B1.2 defense in depth)."""
+    prof = profile if profile is not None else load_profile()
+    name = str(tool_name or "").strip()
+    if not is_tool_allowed(name, prof):
+        return False, f"La herramienta '{name}' no está disponible en este perfil."
+
+    if str(prof.get("ui_mode") or "").lower() == "hogar":
+        params = parameters or {}
+        if name == "computer_settings":
+            act = str(params.get("action") or "").strip().lower()
+            if act in HOGAR_BLOCKED_COMPUTER_SETTINGS_ACTIONS:
+                return False, f"La acción '{act}' de computer_settings no está disponible en este perfil."
+        elif name == "background_tasks":
+            agent = str(params.get("agent") or "researcher").strip().lower()
+            if agent and agent not in HOGAR_ALLOWED_BACKGROUND_AGENTS:
+                return False, f"El agente '{agent}' no está disponible en este perfil (solo researcher)."
+    return True, ""
+
+
+# ── Safe idempotent migration from legacy repo memory/ -> profiles/<id>/ ────
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().upper()
+
+
+def _copy_verified(src: Path, dst: Path) -> dict[str, str]:
+    src_hash = _sha256_file(src)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    dst_hash = _sha256_file(dst)
+    if src_hash != dst_hash:
+        raise RuntimeError(f"SHA256 mismatch migrating {src} -> {dst}")
+    return {"src": str(src), "dst": str(dst), "sha256": src_hash}
+
+
+def migrate_legacy_data(
+    *,
+    repo_root: Path | None = None,
+    target_pid: str = "juan",
+) -> dict[str, Any]:
+    """One-time idempotent migration from legacy repo `memory/` to `%APPDATA%\\Jarvis\\profiles\\<pid>\\`.
+
+    - Computes SHA256 before & after copying every file.
+    - NEVER deletes original files; writes `memory/MIGRATED.txt` as idempotency marker.
+    """
+    root = Path(repo_root) if repo_root is not None else paths.repo_root()
+    mem_dir = root / "memory"
+    marker = mem_dir / "MIGRATED.txt"
+    if marker.is_file():
+        return {"migrated": False, "already_migrated": True, "marker": str(marker)}
+
+    clean_pid = paths.sanitize_profile_id(target_pid)
+    pdir = paths.profile_dir(clean_pid)
+    for sub in ("tasks", "backups", "logs"):
+        (pdir / sub).mkdir(parents=True, exist_ok=True)
+
+    copied: list[dict[str, str]] = []
+
+    # Direct single files
+    single_pairs = [
+        (mem_dir / "long_term.json", paths.memory_path(clean_pid)),
+        (mem_dir / "routines.json", paths.routines_path(clean_pid)),
+        (mem_dir / "world_cache" / "alerted.json", paths.alerted_path(clean_pid)),
+    ]
+    for src, dst in single_pairs:
+        if src.is_file():
+            copied.append(_copy_verified(src, dst))
+
+    # Subdirectories: tasks/ and backups/
+    for subname, dst_base in (("tasks", paths.tasks_dir(clean_pid)), ("backups", paths.backups_dir(clean_pid))):
+        src_dir = mem_dir / subname
+        if src_dir.is_dir():
+            for item in sorted(src_dir.rglob("*")):
+                if item.is_file():
+                    rel = item.relative_to(src_dir)
+                    copied.append(_copy_verified(item, dst_base / rel))
+
+    # Personal keys from config/api_keys.json -> profile.json (read-only on api_keys.json)
+    prof = load_profile(clean_pid)
+    prof["id"] = clean_pid
+    prof["display_name"] = prof.get("display_name") or clean_pid.capitalize()
+    prof["ui_mode"] = "tecnico"
+    prof["tools_enabled"] = None
+
+    cfg_file = root / "config" / "api_keys.json"
+    if cfg_file.is_file():
+        try:
+            raw_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+            if isinstance(raw_cfg, dict):
+                for k in _PERSONAL_CONFIG_KEYS:
+                    if k in raw_cfg and raw_cfg[k] is not None:
+                        prof[k] = raw_cfg[k]
+                ntfy = dict(prof.get("ntfy") or {})
+                if raw_cfg.get("ntfy_server"):
+                    ntfy["server"] = str(raw_cfg["ntfy_server"])
+                if raw_cfg.get("ntfy_topic"):
+                    ntfy["topic"] = str(raw_cfg["ntfy_topic"])
+                if raw_cfg.get("ntfy_token"):
+                    ntfy["token"] = str(raw_cfg["ntfy_token"])
+                prof["ntfy"] = ntfy
+        except Exception:
+            pass
+
+    save_profile(prof, pid=clean_pid)
+
+    # Write marker file (never deleting originals)
+    if mem_dir.is_dir():
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lines = [
+            f"Migrated at: {ts}",
+            f"Target profile: {clean_pid}",
+            f"Destination: {pdir}",
+            f"Files verified (SHA256): {len(copied)}",
+            "Original files were preserved intact; JARVIS now reads/writes profile data under %APPDATA%\\Jarvis\\profiles\\.",
+        ]
+        marker.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    return {
+        "migrated": True,
+        "already_migrated": False,
+        "profile_id": clean_pid,
+        "destination": str(pdir),
+        "files_copied": copied,
+        "marker": str(marker),
+    }

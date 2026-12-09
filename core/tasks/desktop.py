@@ -22,7 +22,9 @@ _player = None
 
 
 def tasks_dir() -> Path:
-    return _BASE / "memory" / "tasks"
+    from config import paths as _paths
+
+    return _paths.tasks_dir()
 
 
 def reports_dir() -> Path:
