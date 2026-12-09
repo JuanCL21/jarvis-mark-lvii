@@ -51,6 +51,7 @@ def parse_usgs_geojson(payload: dict[str, Any]) -> list[Event]:
                 severity=sev_norm,
                 severity_text=sev_text,
                 url=str(props.get("url") or ""),
+                place=place,
             )
         )
     return events

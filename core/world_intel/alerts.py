@@ -12,10 +12,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -337,50 +338,151 @@ def send_toast(title: str, msg: str) -> bool:
         return False
 
 
-def format_alert_sentence(ev: dict[str, Any], *, lang: str | None = None) -> str:
-    """Format ONE concise alert sentence in the configured language (no LLM required)."""
+_SAFE_USGS_PLACE_RE = re.compile(r"^[A-Za-z\u00C0-\u024F0-9 ,\-]+$")
+_URL_HINT_RE = re.compile(r"(?:https?|www\.|://|\.(?:com|net|org|io|co|gov|edu|ru|cn)\b)", re.IGNORECASE)
+MAX_USGS_PLACE_LEN = 60
+
+
+def sanitize_usgs_place(raw: Any) -> str | None:
+    """Validate a USGS `place` string (<=60 chars, letters/digits/spaces/commas/hyphens, no URLs).
+
+    Returns the cleaned string if safe, or None to fall back to the structured country name only.
+    """
+    if not isinstance(raw, str):
+        return None
+    cleaned = " ".join(raw.strip().split())
+    if not cleaned or len(cleaned) > MAX_USGS_PLACE_LEN:
+        return None
+    if _URL_HINT_RE.search(cleaned):
+        return None
+    if not _SAFE_USGS_PLACE_RE.match(cleaned):
+        return None
+    return cleaned
+
+
+def _format_alert_rel_time(
+    iso_str: str | None,
+    *,
+    lang: str = "es",
+    now: datetime | None = None,
+) -> str:
+    is_es = lang.startswith("es")
+    if not iso_str:
+        return "recién detectado" if is_es else "just detected"
+    try:
+        dt = datetime.fromisoformat(str(iso_str).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        ref = now if now is not None else datetime.now(timezone.utc)
+        if ref.tzinfo is None:
+            ref = ref.replace(tzinfo=timezone.utc)
+        diff = max(0.0, (ref - dt).total_seconds())
+    except ValueError:
+        return "recién detectado" if is_es else "just detected"
+    mins = int(diff // 60)
+    if mins < 1:
+        return "hace menos de 1 min" if is_es else "less than 1 min ago"
+    if mins < 60:
+        return f"hace {mins} min" if is_es else f"{mins} min ago"
+    hours = int(diff // 3600)
+    if hours < 48:
+        return f"hace {hours} h" if is_es else f"{hours} h ago"
+    days = int(diff // 86400)
+    return f"hace {days} d" if is_es else f"{days} d ago"
+
+
+def _structured_place_for_event(ev: dict[str, Any]) -> str | None:
+    """Return sanitized USGS `place` ONLY for USGS events; otherwise None."""
+    src = str(ev.get("source") or "").strip().lower()
+    srcs = [str(s or "").strip().lower() for s in (ev.get("sources") or [])]
+    if src != "usgs" and "usgs" not in srcs:
+        return None
+    return sanitize_usgs_place(ev.get("place"))
+
+
+def _extract_structured_magnitude(ev: dict[str, Any]) -> float | None:
+    """Extract earthquake magnitude from structured severity_text only (never untrusted title/summary)."""
+    sev = str(ev.get("severity_text") or "").strip()
+    if sev:
+        mag = extract_event_magnitude({"severity_text": sev})
+        if mag is not None:
+            return mag
+    return extract_event_magnitude(ev)
+
+
+def format_alert_sentence(
+    ev: dict[str, Any],
+    *,
+    lang: str | None = None,
+    now: datetime | None = None,
+) -> str:
+    """Format ONE concise alert sentence using EXCLUSIVELY structured fields (G4.3).
+
+    NEVER uses untrusted `title` or `summary` from external feeds.
+    """
     use_lang = (lang or config_manager.get_assistant_language() or "es").strip().lower()
+    is_es = use_lang.startswith("es")
     ev_kind = str(ev.get("kind") or "").lower()
-    title = str(ev.get("title") or "Evento").strip()
     iso2 = normalize_iso2(ev.get("country_iso2"))
     meta = get_country_meta(iso2) if iso2 else None
-    country_name = meta["name_es"] if (meta and use_lang.startswith("es")) else (
-        meta["name_en"] if meta else ""
+    country_name = (
+        meta["name_es"] if (meta and is_es) else (meta["name_en"] if meta else "")
     )
+    rel_time = _format_alert_rel_time(ev.get("time"), lang=use_lang, now=now)
 
     if ev_kind == "quake" or str(ev.get("id") or "").startswith("gdacs:EQ_"):
-        mag = extract_event_magnitude(ev)
+        mag = _extract_structured_magnitude(ev)
         mag_s = f"{mag:.1f}" if mag is not None else "?"
-        loc = f" en {country_name}" if country_name else ""
-        if use_lang.startswith("es"):
-            return f"Alerta sísmica: se registró un sismo magnitud {mag_s}{loc}: {title}."
-        loc_en = f" in {country_name}" if country_name else ""
-        return f"Earthquake alert: a magnitude {mag_s} earthquake was detected{loc_en}: {title}."
+        safe_place = _structured_place_for_event(ev)
+        if country_name and safe_place:
+            loc = f" en {country_name} ({safe_place})" if is_es else f" in {country_name} ({safe_place})"
+        elif country_name:
+            loc = f" en {country_name}" if is_es else f" in {country_name}"
+        elif safe_place:
+            loc = f" en {safe_place}" if is_es else f" in {safe_place}"
+        else:
+            loc = ""
+        if is_es:
+            return f"Alerta sísmica: sismo magnitud {mag_s}{loc}, {rel_time}."
+        return f"Earthquake alert: magnitude {mag_s} earthquake{loc}, {rel_time}."
 
     lvl = _extract_disaster_level(ev)
-    if use_lang.startswith("es"):
+    if is_es:
         lvl_es = {"red": "roja", "orange": "naranja", "green": "verde"}.get(lvl, lvl)
         loc = f" en {country_name}" if country_name else ""
-        return f"Alerta de desastre nivel {lvl_es}{loc}: {title}."
+        return f"Alerta de desastre nivel {lvl_es}{loc}, {rel_time}."
     loc_en = f" in {country_name}" if country_name else ""
-    return f"{lvl.title()} disaster alert{loc_en}: {title}."
+    return f"{lvl.title()} disaster alert{loc_en}, {rel_time}."
 
 
-def format_toast_payload(ev: dict[str, Any]) -> tuple[str, str]:
-    """Return (title, message) for a Windows toast notification."""
+def format_toast_payload(
+    ev: dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> tuple[str, str]:
+    """Return (title, message) for notifications using EXCLUSIVELY structured fields (G4.3)."""
     ev_kind = str(ev.get("kind") or "").lower()
-    ev_title = str(ev.get("title") or "Evento mundial").strip()
     iso2 = normalize_iso2(ev.get("country_iso2"))
     meta = get_country_meta(iso2) if iso2 else None
-    place = meta["name_es"] if meta else (iso2 or "Global")
+    country_name = meta["name_es"] if meta else (iso2 or "Global")
+    rel_time = _format_alert_rel_time(ev.get("time"), lang="es", now=now)
 
     if ev_kind == "quake" or str(ev.get("id") or "").startswith("gdacs:EQ_"):
-        mag = extract_event_magnitude(ev)
-        mag_s = f"M{mag:.1f}" if mag is not None else "Sismo"
-        return (f"JARVIS · Sismo {mag_s} ({place})", ev_title)
+        mag = _extract_structured_magnitude(ev)
+        mag_s = f"{mag:.1f}" if mag is not None else "?"
+        safe_place = _structured_place_for_event(ev)
+        loc_detail = f"{country_name} ({safe_place})" if safe_place else country_name
+        return (
+            f"JARVIS · Sismo M{mag_s} ({country_name})",
+            f"Sismo magnitud {mag_s} · {loc_detail} · {rel_time}",
+        )
 
-    lvl = _extract_disaster_level(ev).upper()
-    return (f"JARVIS · Alerta GDACS {lvl} ({place})", ev_title)
+    lvl = _extract_disaster_level(ev)
+    lvl_es = {"red": "roja", "orange": "naranja", "green": "verde"}.get(lvl, lvl)
+    return (
+        f"JARVIS · Alerta GDACS {lvl_es.upper()} ({country_name})",
+        f"Desastre nivel {lvl_es} · {country_name} · {rel_time}",
+    )
 
 
 class WorldAlertWatcher:

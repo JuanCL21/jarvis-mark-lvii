@@ -93,6 +93,7 @@ class Event:
     severity: float = 0.0
     severity_text: str = ""
     url: str = ""
+    place: str = ""
     sources: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -103,6 +104,7 @@ class Event:
         self.severity_text = str(self.severity_text or "").strip()
         self.time = to_utc_iso(self.time) if self.time else to_utc_iso(None)
         self.url = str(self.url or "").strip()
+        self.place = str(self.place or "").strip()
         cleaned_sources: list[str] = []
         for s in self.sources or []:
             sv = str(s or "").strip().lower()
@@ -128,6 +130,7 @@ class Event:
             "severity": self.severity,
             "severity_text": self.severity_text,
             "url": self.url,
+            "place": self.place,
         }
 
     @classmethod
@@ -145,6 +148,7 @@ class Event:
             severity=float(data.get("severity", 0.0)),
             severity_text=str(data.get("severity_text", "")),
             url=str(data.get("url", "")),
+            place=str(data.get("place", "")),
             sources=list(data.get("sources") or []),
         )
 
