@@ -1648,6 +1648,7 @@ class RemoteKeyOverlay(QWidget):
     """Floating overlay — QR code for instant phone pairing + manual key fallback."""
 
     closed = pyqtSignal()
+    _connected_sig = pyqtSignal()
 
     _OW, _OH = 400, 465
 
@@ -1806,6 +1807,7 @@ class RemoteKeyOverlay(QWidget):
         self._ctimer.timeout.connect(self._tick)
         self._ctimer.start(1000)
         self._tick()
+        self._connected_sig.connect(self._apply_connected)
 
     def set_new_key_callback(self, fn) -> None:
         self._on_new_key = fn
@@ -1855,6 +1857,10 @@ class RemoteKeyOverlay(QWidget):
 
     def mark_connected(self) -> None:
         """Call from any thread when a phone successfully connects."""
+        self._connected_sig.emit()
+
+    def _apply_connected(self) -> None:
+        """Slot — runs on the Qt main thread when a phone connects."""
         self._ctimer.stop()
         self._key_lbl.setText("CONNECTED")
         self._key_lbl.setStyleSheet(f"""

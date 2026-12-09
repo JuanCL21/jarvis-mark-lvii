@@ -215,3 +215,56 @@ def test_a2_5_file_processor_xml_with_defusedxml(tmp_path):
     bad_xml.write_text("<root><unclosed></root>", encoding="utf-8")
     res_bad = fp.file_processor({"file_path": str(bad_xml), "action": "validate"})
     assert "Invalid XML" in res_bad
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A2.6 — Qt thread safety via pyqtSignal (providers_panel & RemoteKeyOverlay)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a2_6_qt_signals_thread_safe_dispatch():
+    import inspect
+    import os
+    import threading
+    import time
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    from gui.overlays import RemoteKeyOverlay
+    from gui.providers_panel import ProvidersOverlay
+
+    # Static check: _prepare and _install must use _status_ready.emit, not QTimer.singleShot
+    prep_src = inspect.getsource(ProvidersOverlay._prepare)
+    inst_src = inspect.getsource(ProvidersOverlay._install)
+    assert "QTimer.singleShot" not in prep_src and "_status_ready.emit" in prep_src
+    assert "QTimer.singleShot" not in inst_src and "_status_ready.emit" in inst_src
+
+    app = QApplication.instance() or QApplication([])
+
+    # RemoteKeyOverlay.mark_connected called from a background thread updates UI on Qt main thread
+    overlay = RemoteKeyOverlay(url="http://127.0.0.1:8000", key="TEST1234", expiry_secs=60)
+    main_tid = threading.get_ident()
+    slot_tids: list[int] = []
+    orig_apply = overlay._apply_connected
+
+    def _wrapped_apply():
+        slot_tids.append(threading.get_ident())
+        orig_apply()
+
+    overlay._connected_sig.disconnect(overlay._apply_connected)
+    overlay._connected_sig.connect(_wrapped_apply)
+
+    t = threading.Thread(target=overlay.mark_connected)
+    t.start()
+    t.join(timeout=3)
+
+    deadline = time.time() + 2.0
+    while not slot_tids and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+
+    assert slot_tids == [main_tid]
+    assert overlay._key_lbl.text() == "CONNECTED"
+    assert not overlay._ctimer.isActive()
+    overlay.close()
+    overlay.deleteLater()
+    app.processEvents()
