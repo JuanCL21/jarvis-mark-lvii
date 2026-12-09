@@ -218,7 +218,41 @@ Fixed code:"""
     return _clean_code(response.text)
 
 
-def _run_file(path: Path, args: list, timeout: int, *, allow_ps_bypass: bool = False) -> str:
+import shlex
+
+
+def _parse_cli_args(raw_args) -> list[str]:
+    """Normalize CLI ``args`` accepting either a string or a list/tuple.
+
+    On Windows, splits strings using ``shlex.split(..., posix=False)`` so
+    backslashes in Windows paths are preserved, and strips matching outer
+    quotes from individual tokens.
+    """
+    if raw_args is None:
+        return []
+    if isinstance(raw_args, (list, tuple)):
+        return [str(a) for a in raw_args if a is not None]
+    if isinstance(raw_args, str):
+        s = raw_args.strip()
+        if not s:
+            return []
+        use_posix = sys.platform != "win32"
+        try:
+            tokens = shlex.split(s, posix=use_posix)
+        except ValueError:
+            tokens = s.split()
+        if not use_posix:
+            cleaned = []
+            for tok in tokens:
+                if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ('"', "'"):
+                    tok = tok[1:-1]
+                cleaned.append(tok)
+            return cleaned
+        return tokens
+    return [str(raw_args)]
+
+
+def _run_file(path: Path, args: list | str | None, timeout: int, *, allow_ps_bypass: bool = False) -> str:
     import os
     import shutil
 
@@ -250,9 +284,10 @@ def _run_file(path: Path, args: list, timeout: int, *, allow_ps_bypass: bool = F
     if not interp:
         return f"No interpreter for {path.suffix}."
 
+    arg_list = _parse_cli_args(args)
     try:
         result = subprocess.run(
-            interp + [str(path)] + (args or []),
+            interp + [str(path)] + arg_list,
             capture_output=True, text=True,
             encoding="utf-8", errors="replace",
             timeout=timeout, cwd=str(path.parent)
@@ -577,7 +612,7 @@ def code_helper(
     output_path = p.get("output_path", "").strip()
     file_path   = p.get("file_path", "").strip()
     code        = p.get("code", "").strip()
-    args        = p.get("args", [])
+    args        = _parse_cli_args(p.get("args"))
     timeout     = int(p.get("timeout", 30))
 
     if action == "auto":

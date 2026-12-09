@@ -90,3 +90,38 @@ def test_a2_2_flight_finder_url_bog_to_mde_has_no_hardcoded_tfs():
     qs_rt = urllib.parse.parse_qs(urllib.parse.urlparse(url_rt).query)
     assert "tfs" not in qs_rt
     assert "returning 2026-12-28" in qs_rt["q"][0]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A2.3 — code_helper: args accepts str or list (Windows shlex posix=False)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a2_3_code_helper_args_accepts_str_and_list(tmp_path):
+    import actions.code_helper as ch
+    from core import confirm
+
+    script = tmp_path / "echo_args.py"
+    script.write_text("import sys, json; print(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+
+    # 1. String args with quotes and Windows backslash path
+    parsed = ch._parse_cli_args(r'--name "Juan Perez" --path C:\Users\Juan\doc.txt')
+    assert parsed == ["--name", "Juan Perez", "--path", r"C:\Users\Juan\doc.txt"]
+
+    # 2. List args pass through cleanly
+    assert ch._parse_cli_args(["--flag", "42"]) == ["--flag", "42"]
+
+    # 3. End-to-end execution via code_helper(action="run", args=str and args=list)
+    with patch.object(confirm, "is_required", return_value=False):
+        out_str = ch.code_helper({
+            "action": "run",
+            "file_path": str(script),
+            "args": r'--name "Juan Perez" --path C:\Users\Juan\doc.txt',
+        })
+        out_list = ch.code_helper({
+            "action": "run",
+            "file_path": str(script),
+            "args": ["--count", "3"],
+        })
+    assert "Juan Perez" in out_str
+    assert r"C:\\Users\\Juan\\doc.txt" in out_str or r"C:\Users\Juan\doc.txt" in out_str
+    assert '"--count", "3"' in out_list
