@@ -189,7 +189,7 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
 # Single language setting ("en" | "es") controlling prompts, briefings, and
 # local fallback STT/TTS so switching back to Spanish needs zero refactoring.
 ASSISTANT_LANGUAGES = ("en", "es")
-DEFAULT_ASSISTANT_LANGUAGE = "en"
+DEFAULT_ASSISTANT_LANGUAGE = "es"
 LANGUAGE_NAMES = {
     "en": "English",
     "es": "Spanish",

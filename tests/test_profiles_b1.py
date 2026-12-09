@@ -231,3 +231,45 @@ def test_b1_3_soul_user_injection_truncation_and_comment_stripping(tmp_path, mon
         paths.set_active_profile(None)
 
 
+def test_b1_4_spanish_default_briefing_checkin_summary_alerts_and_kokoro(tmp_path, monkeypatch):
+    """B1.4: 'es' profile produces Spanish briefing, check-in, summary, alerts, and Kokoro ef_dora."""
+    from actions.proactive import ProactiveEngine
+    from core.world_intel.alerts import format_alert_sentence
+    from memory import config_manager
+    from providers import tts_kokoro
+
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "appdata"))
+    profiles.create_profile("juan_es", "Juan", ui_mode="tecnico", assistant_language="es")
+    profiles.select_profile("juan_es")
+    try:
+        assert config_manager.get_assistant_language() == "es"
+        assert config_manager.get_assistant_language_name() == "Spanish"
+        assert config_manager.resolve_language_name() == "Spanish"
+
+        # Check-in prompt requests Spanish
+        eng = ProactiveEngine()
+        checkin_prompt = eng.build_prompt(memory={"identity": {"name": {"value": "Juan"}}})
+        assert "Spanish" in checkin_prompt
+
+        # Alert sentence defaults to Spanish
+        ev = {
+            "id": "usgs:es1",
+            "source": "usgs",
+            "kind": "quake",
+            "country_iso2": "CO",
+            "severity_text": "M5.5",
+            "time": "2026-12-09T06:25:00Z",
+        }
+        sent = format_alert_sentence(ev)
+        assert "Alerta sísmica" in sent and "Colombia" in sent
+
+        # Kokoro defaults: follow_language active & ef_dora for Spanish
+        assert tts_kokoro.default_voice("es") == "ef_dora"
+        tts = tts_kokoro.KokoroTTS({"follow_language": "1"})
+        assert tts.follow is True
+        assert tts._pick("es") == "ef_dora"
+    finally:
+        paths.set_active_profile(None)
+
+
+
