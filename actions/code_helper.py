@@ -51,9 +51,39 @@ PROJECTS_DIR = Path.home() / "JarvisProjects"
 
 def _is_inside_projects_dir(path: Path) -> bool:
     try:
-        return path.resolve().is_relative_to(PROJECTS_DIR.resolve())
+        return Path(path).expanduser().resolve().is_relative_to(PROJECTS_DIR.resolve())
     except Exception:
         return False
+
+
+def _guard_write(
+    path: Path | str,
+    run,
+    *,
+    action_label: str = "escribir código",
+    extra_detail: str = "",
+) -> str:
+    """Single write guardian for ALL file-writing operations in code_helper.
+
+    If ``path`` resolves inside ``PROJECTS_DIR``, executes ``run()`` directly.
+    Otherwise, gates execution behind human confirmation (A1.2).
+    """
+    target = Path(path).expanduser().resolve()
+    if _is_inside_projects_dir(target):
+        return run()
+    from core import confirm
+    detail = (
+        f"Se va a {action_label} en '{target}', fuera de {PROJECTS_DIR}. "
+        f"Creará o sobrescribirá ese archivo."
+    )
+    if extra_detail:
+        detail = f"{detail} {extra_detail}"
+    return confirm.request(
+        key="code_helper.write_outside",
+        title="Escribir fuera de la carpeta de proyectos",
+        detail=detail,
+        run=run,
+    )
 
 
 def _resolve_save_path(output_path: str, language: str) -> Path:
@@ -621,40 +651,20 @@ def code_helper(
 
     if action == "write":
         target_p = _resolve_save_path(output_path, language)
-        if not _is_inside_projects_dir(target_p):
-            from core import confirm
-            return confirm.request(
-                key="code_helper.write_outside",
-                title="Escribir código fuera de JarvisProjects",
-                detail=(
-                    f"Escribirá código {language} en '{target_p.resolve()}', fuera de "
-                    f"{PROJECTS_DIR}. Creará o sobrescribirá ese archivo."
-                ),
-                run=lambda: _write_action(description, language, output_path, player),
-            )
-        return _write_action(description, language, output_path, player)
+        return _guard_write(
+            target_p,
+            lambda: _write_action(description, language, output_path, player),
+            action_label=f"escribir código {language}",
+        )
 
     elif action == "edit":
-        if file_path and not _is_inside_projects_dir(Path(file_path).expanduser()):
-            from core import confirm
-            target_p = Path(file_path).expanduser().resolve()
-            return confirm.request(
-                key="code_helper.write_outside",
-                title="Editar archivo fuera de JarvisProjects",
-                detail=(
-                    f"Modificará el archivo '{target_p}', fuera de {PROJECTS_DIR}. "
-                    f"Sobrescribirá su contenido actual."
-                ),
-                run=lambda: _edit_action(
-                    file_path,
-                    description or p.get("instruction", ""),
-                    player,
-                ),
-            )
-        return _edit_action(
-            file_path,
-            description or p.get("instruction", ""),
-            player
+        instruction = description or p.get("instruction", "")
+        if not file_path:
+            return _edit_action(file_path, instruction, player)
+        return _guard_write(
+            Path(file_path),
+            lambda: _edit_action(file_path, instruction, player),
+            action_label="editar archivo",
         )
 
     elif action == "explain":
@@ -683,27 +693,46 @@ def code_helper(
 
     elif action == "build":
         from core import confirm
+        if not description:
+            return "No description provided for build."
+        target_p = _resolve_save_path(output_path, language)
+        do_build = lambda: _build(description, language, output_path, args, timeout, speak, player)
+        if not _is_inside_projects_dir(target_p):
+            return _guard_write(
+                target_p,
+                do_build,
+                action_label=f"construir y ejecutar código {language}",
+                extra_detail=f"(hasta {MAX_BUILD_ATTEMPTS} ejecuciones automáticas).",
+            )
         if confirm.is_required("code_helper.build"):
-            if not description:
-                return "No description provided for build."
-            target_desc = output_path or str(Path.home() / "JarvisProjects")
             title = "Construir y ejecutar código"
             detail = (
-                f"Generará y ejecutará código {language} en {target_desc} "
+                f"Generará y ejecutará código {language} en {target_p} "
                 f"(hasta {MAX_BUILD_ATTEMPTS} ejecuciones automáticas). Puede crear o modificar archivos."
             )
             return confirm.request(
                 key="code_helper.build",
                 title=title,
                 detail=detail,
-                run=lambda: _build(description, language, output_path, args, timeout, speak, player),
+                run=do_build,
             )
-        return _build(description, language, output_path, args, timeout, speak, player)
+        return _guard_write(target_p, do_build, action_label=f"construir código {language}")
 
     elif action == "optimize":
-        return _optimize_action(file_path, code, language, output_path, player)
+        target_p = Path(file_path).expanduser() if file_path else _resolve_save_path(output_path, language)
+        return _guard_write(
+            target_p,
+            lambda: _optimize_action(file_path, code, language, output_path, player),
+            action_label=f"guardar código optimizado ({language})",
+        )
 
     elif action == "screen_debug":
+        if file_path:
+            return _guard_write(
+                Path(file_path),
+                lambda: _screen_debug_action(description, file_path, player, speak),
+                action_label="guardar corrección automática de depuración",
+            )
         return _screen_debug_action(description, file_path, player, speak)
 
     else:

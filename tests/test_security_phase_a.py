@@ -485,3 +485,53 @@ def test_aj2_open_app_settings_alias_opens_but_raw_ms_settings_blocked(monkeypat
     assert "status=failed" in res_bad
     m_start2.assert_not_called()
     m_search2.assert_not_called()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ3 — code_helper unified _guard_write across write/edit/build/optimize/screen_debug
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj3_code_helper_guard_write_gates_all_writing_actions(tmp_path, monkeypatch):
+    import actions.code_helper as ch
+    from core import confirm
+
+    proj_dir = tmp_path / "projects"
+    proj_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_file = outside / "target.py"
+    outside_file.write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(ch, "PROJECTS_DIR", proj_dir)
+    # Headless (no UI bound) -> confirm.request fails closed with status=ask
+    monkeypatch.setattr(confirm, "_show_cb", None)
+    # Even if code_helper.build confirm flag is turned off, writing outside MUST still gate!
+    monkeypatch.setattr(confirm, "is_required", lambda _k: False)
+
+    fake_model = MagicMock()
+    fake_model.generate_content.return_value = MagicMock(text="print('hi')")
+    monkeypatch.setattr(ch, "_get_gemini", lambda *a, **kw: fake_model)
+
+    cases = [
+        {"action": "write", "description": "hello", "output_path": str(outside / "new.py")},
+        {"action": "edit", "description": "change x", "file_path": str(outside_file)},
+        {"action": "build", "description": "hello", "output_path": str(outside / "built.py")},
+        {"action": "optimize", "file_path": str(outside_file)},
+        {"action": "optimize", "code": "x=1", "output_path": str(outside / "opt.py")},
+        {"action": "screen_debug", "description": "fix", "file_path": str(outside_file)},
+    ]
+    for params in cases:
+        res = ch.code_helper(params)
+        assert "status=ask" in res, f"Expected write gate for {params}, got: {res}"
+
+    # Verify outside_file was NOT modified and new files were NOT created
+    assert outside_file.read_text(encoding="utf-8") == "x = 1\n"
+    assert not (outside / "new.py").exists()
+    assert not (outside / "built.py").exists()
+    assert not (outside / "opt.py").exists()
+
+    # Inside projects_dir writes proceed directly without asking
+    inside_file = proj_dir / "ok.py"
+    res_in = ch.code_helper({"action": "write", "description": "hello", "output_path": str(inside_file)})
+    assert "Saved to:" in res_in
+    assert inside_file.exists()
