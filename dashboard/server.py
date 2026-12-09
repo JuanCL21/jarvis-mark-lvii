@@ -706,8 +706,9 @@ def _read(name: str) -> str:
 # space, but "large" is not the same as "let them try forever": the point of a
 # limit is that an attacker's cost grows while a person who mistypes their key
 # twice never notices it exists.
-_TOKEN_TTL_SECONDS = 12 * 3600
-_LOGIN_MAX_TRIES   = 6
+_TOKEN_TTL_SECONDS        = 12 * 3600
+_DEVICE_TOKEN_TTL_SECONDS = 30 * 86400
+_LOGIN_MAX_TRIES          = 6
 _LOGIN_WINDOW      = 300.0      # seconds the counter looks back over
 _LOGIN_LOCKOUT     = 300.0      # seconds an address waits after using them up
 
@@ -754,13 +755,15 @@ class DashboardServer:
         self._token_keys: dict[str, str]  = {}   # auth_token → session_key
         self._aes_cache:  dict[str, bytes]= {}   # session_key → AES bytes
         self._clients: set[WebSocket]     = set()
+        self._ws_tokens: dict[WebSocket, str]     = {}  # /ws socket → auth_token
+        self._audio_clients: dict[WebSocket, str] = {}  # /ws/phone-audio socket → auth_token
         self._history: list[dict]         = []
         self._command_queue               = asyncio.Queue()
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
         self._throttle                    = _Throttle()
-        self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
+        self._device_sessions: dict[str, dict] = {}  # device_token → {session_key, issued_at}
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
         self._uploads_dir                 = UPLOADS_DIR
         # Set by serve() when the port could not be taken, so the UI can say
@@ -974,7 +977,10 @@ class DashboardServer:
             self._tokens[tok] = time.time()
             self._token_keys[tok] = key
             self._aes_key(key)
-            self._device_sessions[dev_tok] = {"session_key": key}
+            self._device_sessions[dev_tok] = {
+                "session_key": key,
+                "issued_at": time.time(),
+            }
 
             if self._connect_callback:
                 self._connect_callback()
@@ -1002,14 +1008,33 @@ class DashboardServer:
         @app.post("/api/device-login")
         async def device_login_ep(req: Request):
             """Return a fresh auth token for a previously paired device token."""
+            who = _who(req)
+            wait = self._throttle.blocked_for(who)
+            if wait > 0:
+                return JSONResponse(
+                    {"ok": False,
+                     "error": f"Too many attempts. Try again in {int(wait) + 1} seconds."},
+                    status_code=429,
+                )
             try:
                 body = await req.json()
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400)
             dev_tok = (body.get("device_token") or "").strip()
-            if not dev_tok or dev_tok not in self._device_sessions:
+            entry = self._device_sessions.get(dev_tok) if dev_tok else None
+            if not entry:
+                self._throttle.record_failure(who)
                 return JSONResponse({"ok": False}, status_code=401)
-            session_key = self._device_sessions[dev_tok]["session_key"]
+            issued_at = float(entry.get("issued_at", 0.0))
+            if not issued_at or (time.time() - issued_at) > _DEVICE_TOKEN_TTL_SECONDS:
+                self._device_sessions.pop(dev_tok, None)
+                self._throttle.record_failure(who)
+                return JSONResponse(
+                    {"ok": False, "error": "Device token expired"},
+                    status_code=401,
+                )
+            self._throttle.clear(who)
+            session_key = entry["session_key"]
             tok = secrets.token_urlsafe(32)
             self._tokens[tok] = time.time()
             self._token_keys[tok] = session_key
@@ -1044,7 +1069,26 @@ class DashboardServer:
             self._token_keys = {k: v for k, v in self._token_keys.items() if k == mine}
             if keep is not None:
                 self._tokens[mine] = keep
-            return JSONResponse({"ok": True, "revoked": count, "sessions_ended": live})
+
+            # Close active WebSockets (/ws and /ws/phone-audio) for all revoked sessions
+            closed_ws = 0
+            for ws_map in (self._ws_tokens, self._audio_clients):
+                for ws, ws_tok in list(ws_map.items()):
+                    if ws_tok != mine:
+                        ws_map.pop(ws, None)
+                        self._clients.discard(ws)
+                        try:
+                            await ws.close(code=4001)
+                        except Exception:
+                            pass
+                        closed_ws += 1
+
+            return JSONResponse({
+                "ok": True,
+                "revoked": count,
+                "sessions_ended": live,
+                "ws_closed": closed_ws,
+            })
 
         @app.post("/api/command")
         async def command(req: Request):
@@ -1058,6 +1102,11 @@ class DashboardServer:
                 if text is None:
                     return JSONResponse({"error": "Decryption failed"}, status_code=400)
             else:
+                if self._lan_enabled():
+                    return JSONResponse(
+                        {"error": "Encrypted command ('enc') is required in LAN mode"},
+                        status_code=400,
+                    )
                 text = (body.get("text") or "").strip()
             if text:
                 await self._command_queue.put(text)
@@ -1082,6 +1131,7 @@ class DashboardServer:
                 await websocket.close(code=4001)
                 return
             await websocket.accept()
+            self._audio_clients[websocket] = tok
             asyncio.create_task(self.broadcast(
                 {"type": "sys", "text": "Phone microphone live."}
             ))
@@ -1097,6 +1147,7 @@ class DashboardServer:
             except WebSocketDisconnect:
                 pass
             finally:
+                self._audio_clients.pop(websocket, None)
                 asyncio.create_task(self.broadcast(
                     {"type": "sys", "text": "Phone microphone stopped."}
                 ))
@@ -1183,11 +1234,23 @@ class DashboardServer:
             tok = token.strip()
             if not _valid(tok):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            safe = re.sub(r'[/\\]', '', filename)
-            path = self._uploads_dir / safe
-            if not path.exists() or not path.is_file():
+            if (
+                not filename
+                or ":" in filename
+                or "/" in filename
+                or "\\" in filename
+                or ".." in filename
+                or "\x00" in filename
+                or Path(filename).is_absolute()
+            ):
+                return JSONResponse({"error": "Invalid filename"}, status_code=400)
+            uploads_root = self._uploads_dir.resolve()
+            target = (self._uploads_dir / filename).resolve()
+            if target == uploads_root or not target.is_relative_to(uploads_root):
+                return JSONResponse({"error": "Invalid path"}, status_code=400)
+            if not target.exists() or not target.is_file():
                 return JSONResponse({"error": "Not found"}, status_code=404)
-            return FileResponse(str(path), filename=safe)
+            return FileResponse(str(target), filename=target.name)
 
         @app.websocket("/ws")
         async def ws_ep(websocket: WebSocket, token: str = ""):
@@ -1197,6 +1260,7 @@ class DashboardServer:
                 return
             await websocket.accept()
             self._clients.add(websocket)
+            self._ws_tokens[websocket] = tok
             for entry in self._history[-50:]:
                 try:
                     await websocket.send_json(entry)
@@ -1207,7 +1271,16 @@ class DashboardServer:
                     data = await websocket.receive_json()
                     if data.get("type") == "command":
                         enc = data.get("enc", "")
-                        t   = self._decrypt(tok, enc) if enc else (data.get("text") or "").strip()
+                        if enc:
+                            t = self._decrypt(tok, enc)
+                        elif self._lan_enabled():
+                            await websocket.send_json({
+                                "type": "error",
+                                "error": "Encrypted command ('enc') is required in LAN mode",
+                            })
+                            t = None
+                        else:
+                            t = (data.get("text") or "").strip()
                         if t:
                             await self._command_queue.put(t)
                             if self._wake_callback:
@@ -1216,6 +1289,7 @@ class DashboardServer:
                 pass
             finally:
                 self._clients.discard(websocket)
+                self._ws_tokens.pop(websocket, None)
 
         return app
 

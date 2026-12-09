@@ -73,3 +73,139 @@ def test_lan_mode_requires_https_port_8001(tmp_path, monkeypatch):
 def test_windows_firewall_rules_use_private_profile():
     src = Path(ds.__file__).read_text(encoding="utf-8")
     assert src.count("profile=private") >= 2
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A1.8 — Dashboard hardening (LAN encryption, uploads sandbox, WS revoke, device TTL/throttle)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _make_encrypted(session_key: str, plaintext: str) -> str:
+    import base64
+    import os
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    key = ds._derive_key(session_key)
+    iv = os.urandom(12)
+    ct = AESGCM(key).encrypt(iv, plaintext.encode("utf-8"), None)
+    return base64.b64encode(iv + ct).decode("ascii")
+
+
+def test_a1_8_lan_rejects_plaintext_commands_in_http_and_ws():
+    srv = ds.DashboardServer()
+    pair_key = srv.new_key(expiry_secs=60)
+    client = TestClient(srv.app)
+    tok = client.post("/login", json={"pin": pair_key}).json()["token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    with patch.object(ds.DashboardServer, "_read_config", return_value={"dashboard_lan": True}):
+        # Plaintext rejected over HTTP
+        r_plain = client.post("/api/command", json={"text": "hello"}, headers=headers)
+        assert r_plain.status_code == 400
+        assert srv._command_queue.empty()
+
+        # Encrypted accepted over HTTP
+        enc = _make_encrypted(pair_key, "hola cifrado")
+        r_enc = client.post("/api/command", json={"enc": enc}, headers=headers)
+        assert r_enc.status_code == 200
+        assert srv._command_queue.get_nowait() == "hola cifrado"
+
+        # Plaintext rejected over /ws, encrypted accepted over /ws
+        with client.websocket_connect(f"/ws?token={tok}") as ws:
+            # Consume initial history replay ("Remote connection established.")
+            _ = ws.receive_json()
+            ws.send_json({"type": "command", "text": "plain ws"})
+            err = ws.receive_json()
+            assert err["type"] == "error"
+            assert srv._command_queue.empty()
+
+            ws.send_json({"type": "command", "enc": _make_encrypted(pair_key, "ws cifrado")})
+        assert srv._command_queue.get_nowait() == "ws cifrado"
+
+
+def test_a1_8_uploads_endpoint_blocks_traversal_colons_and_escape(tmp_path):
+    srv = ds.DashboardServer()
+    srv._uploads_dir = tmp_path / "uploads"
+    srv._uploads_dir.mkdir(parents=True)
+    ok_file = srv._uploads_dir / "report.txt"
+    ok_file.write_text("hello uploads", encoding="utf-8")
+
+    pair_key = srv.new_key(expiry_secs=60)
+    client = TestClient(srv.app)
+    tok = client.post("/login", json={"pin": pair_key}).json()["token"]
+
+    # Valid file works
+    r_ok = client.get(f"/uploads/report.txt?token={tok}")
+    assert r_ok.status_code == 200
+    assert r_ok.text == "hello uploads"
+
+    # Blocked patterns: colon (drive/ADS), traversal
+    for bad in ("C:secret.txt", "report.txt:stream", "..report.txt", "..%5Csecret.txt"):
+        r = client.get(f"/uploads/{bad}?token={tok}")
+        assert r.status_code in (400, 404), f"Expected rejection for {bad}, got {r.status_code}"
+
+
+def test_a1_8_revoke_devices_closes_revoked_websockets():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    srv = ds.DashboardServer()
+    k1 = srv.new_key(expiry_secs=60)
+    k2 = srv.new_key(expiry_secs=60)
+    client = TestClient(srv.app)
+    tok_admin = client.post("/login", json={"pin": k1}).json()["token"]
+    tok_other = client.post("/login", json={"pin": k2}).json()["token"]
+
+    ws_admin = AsyncMock()
+    ws_other_cmd = AsyncMock()
+    ws_other_audio = AsyncMock()
+
+    srv._clients.update({ws_admin, ws_other_cmd})
+    srv._ws_tokens[ws_admin] = tok_admin
+    srv._ws_tokens[ws_other_cmd] = tok_other
+    srv._audio_clients[ws_other_audio] = tok_other
+
+    r = client.post("/api/revoke-devices", headers={"Authorization": f"Bearer {tok_admin}"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["ws_closed"] == 2
+
+    ws_other_cmd.close.assert_awaited_once_with(code=4001)
+    ws_other_audio.close.assert_awaited_once_with(code=4001)
+    ws_admin.close.assert_not_awaited()
+    assert ws_admin in srv._ws_tokens
+    assert ws_other_cmd not in srv._ws_tokens
+    assert ws_other_audio not in srv._audio_clients
+
+
+def test_a1_8_device_login_throttles_and_expires_after_30_days():
+    import time
+
+    srv = ds.DashboardServer()
+    client = TestClient(srv.app)
+
+    # Valid fresh device token works
+    srv._device_sessions["fresh_tok"] = {
+        "session_key": "ABCD1234",
+        "issued_at": time.time(),
+    }
+    r_ok = client.post("/api/device-login", json={"device_token": "fresh_tok"})
+    assert r_ok.status_code == 200
+    assert r_ok.json()["ok"] is True
+
+    # Expired (>30 days) device token is rejected and removed
+    srv._device_sessions["old_tok"] = {
+        "session_key": "ABCD1234",
+        "issued_at": time.time() - (31 * 86400),
+    }
+    r_exp = client.post("/api/device-login", json={"device_token": "old_tok"})
+    assert r_exp.status_code == 401
+    assert "old_tok" not in srv._device_sessions
+
+    # Brute-force attempts trigger _Throttle (429 on 7th failure; 1 already recorded from old_tok)
+    statuses = [
+        client.post("/api/device-login", json={"device_token": f"bad_{i}"}).status_code
+        for i in range(6)
+    ]
+    assert statuses[:5] == [401] * 5
+    assert statuses[5] == 429
