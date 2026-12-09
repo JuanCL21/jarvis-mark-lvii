@@ -189,8 +189,3 @@ def format_page(doc: dict, max_chars: int = 15_000) -> str:
     return outcome.untrusted("web", text)
 
 
-def fetch_page(url: str, max_chars: int = 15_000) -> str:
-    try:
-        return format_page(fetch_document(url), max_chars)
-    except (Refused, FetchError) as e:
-        return outcome.failed("fetch_page", str(e), url=url)

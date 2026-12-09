@@ -76,15 +76,8 @@ def push_undo(label: str, undo_fn: Callable[[], str]) -> None:
         print(f"[Undo] push failed: {e}")
 
 
-def can_undo() -> bool:
-    with _lock:
-        return bool(_stack)
 
 
-def peek() -> str:
-    """Label of the operation that `undo_last()` would reverse, or ''."""
-    with _lock:
-        return _stack[-1].label if _stack else ""
 
 
 def history() -> list[str]:

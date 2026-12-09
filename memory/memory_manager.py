@@ -520,7 +520,6 @@ def forget(key: str, category: str = "notes") -> str:
     return f"Not found: {category}/{key}"
 
 
-forget_memory = forget
 
 
 # ── Session memory ─────────────────────────────────────────────────────────────
