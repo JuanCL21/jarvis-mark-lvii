@@ -2091,8 +2091,9 @@ class ProfileSelectorDialog(QWidget):
 
     selected = pyqtSignal(str)
 
-    def __init__(self, profiles: list[dict], parent=None):
+    def __init__(self, profiles: list[dict], parent=None, *, restart_mode: bool = False):
         super().__init__(parent)
+        self._restart_mode = bool(restart_mode)
         self.setWindowTitle("J.A.R.V.I.S — ¿Quién eres?")
         self.setMinimumSize(380, 320)
         self.setStyleSheet(f"""
@@ -2149,7 +2150,15 @@ class ProfileSelectorDialog(QWidget):
             lay.addWidget(btn)
 
     def _choose(self, pid: str) -> None:
-        from core.profiles import select_profile
+        from core.profiles import select_profile, write_next_profile
+
+        if self._restart_mode:
+            # B1.8: Do NOT mutate active profile in-process so finish() saves the OLD profile's session.
+            write_next_profile(pid)
+            self._selected_pid = pid
+            self.selected.emit(pid)
+            self.hide()
+            return
 
         ok, err = select_profile(pid, pin=self._pin_input.text())
         if not ok:

@@ -272,4 +272,37 @@ def test_b1_4_spanish_default_briefing_checkin_summary_alerts_and_kokoro(tmp_pat
         paths.set_active_profile(None)
 
 
+def test_b1_8_clean_restart_next_profile_consumption_pin_and_relaunch(tmp_path, monkeypatch):
+    """B1.8: next_profile selects startup profile, is consumed once, enforces PIN, and relaunches run.ps1."""
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "appdata"))
+    profiles.create_profile("juan", "Juan", ui_mode="tecnico")
+    profiles.create_profile("sofia", "Sofía", ui_mode="hogar", pin="2468")
+    paths.set_active_profile("juan")
+    try:
+        # 1) Write next_profile -> wrong PIN fails AND consumes next_profile (does NOT enter sofia)
+        np = profiles.write_next_profile("sofia")
+        assert np.is_file()
+        ok_bad, pid_bad, err_bad = profiles.resolve_startup_profile(pin_provider=lambda _p: "9999")
+        assert ok_bad is False and pid_bad == "sofia" and "PIN" in err_bad
+        assert not np.exists()  # consumed!
+        assert paths.active_profile_id() == "juan"  # did NOT switch
+
+        # 2) Write next_profile -> correct PIN succeeds, switches active profile, and consumes file
+        profiles.write_next_profile("sofia")
+        ok_good, pid_good, err_good = profiles.resolve_startup_profile(pin_provider=lambda _p: "2468")
+        assert ok_good is True and pid_good == "sofia" and err_good == ""
+        assert not np.exists()
+        assert paths.active_profile_id() == "sofia"
+
+        # 3) Relaunch invokes run.ps1 (Windows) or main.py cleanly via spawn_fn
+        spawned: list = []
+        profiles.relaunch_jarvis(spawn_fn=lambda cmd, **kw: spawned.append((cmd, kw)))
+        assert len(spawned) == 1
+        cmd_str = " ".join(spawned[0][0])
+        assert "run.ps1" in cmd_str or "main.py" in cmd_str
+    finally:
+        paths.set_active_profile(None)
+
+
+
 

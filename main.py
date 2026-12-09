@@ -3204,13 +3204,42 @@ def _exit_process(code: int = 0) -> None:
 
 
 def main():
-    _setup_logging()
-    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
     from ui import _apply_ui_scale
     from core.single_instance import SingleInstanceGuard
+    from core.profiles import (
+        migrate_legacy_data,
+        relaunch_jarvis,
+        resolve_startup_profile,
+    )
+
+    try:
+        migrate_legacy_data()
+    except Exception:
+        pass
 
     _apply_ui_scale()
     _app = QApplication.instance() or QApplication(sys.argv)
+
+    def _ask_pin(prof: dict) -> str:
+        name = str(prof.get("display_name") or prof.get("id") or "perfil")
+        pin, ok = QInputDialog.getText(
+            None,
+            "J.A.R.V.I.S — PIN requerido",
+            f"Ingresa el PIN para {name}:",
+            QLineEdit.EchoMode.Password,
+        )
+        return pin if ok else ""
+
+    ok_prof, _pid, prof_err = resolve_startup_profile(pin_provider=_ask_pin)
+    if not ok_prof:
+        try:
+            QMessageBox.warning(None, "J.A.R.V.I.S", prof_err or "Acceso denegado.")
+        except Exception:
+            pass
+        sys.exit(1)
+
+    _setup_logging()
 
     guard = SingleInstanceGuard()
     if not guard.acquire():
@@ -3233,7 +3262,7 @@ def main():
     threading.Thread(target=runner, daemon=True).start()
     ui.root.mainloop()
 
-    # The window is closed: write the session summary, stop the engines, go.
+    # The window is closed: write the session summary (8s ceiling), stop the engines, go.
     jarvis = holder.get("jarvis")
     if jarvis is not None:
         try:
@@ -3241,6 +3270,11 @@ def main():
         except Exception as e:
             _log_info(f"[JARVIS] finish: {e!r}")
     guard.release()
+    if getattr(getattr(ui, "root", None), "_relaunch_on_exit", False):
+        try:
+            relaunch_jarvis()
+        except Exception as e:
+            _log_info(f"[JARVIS] relaunch failed: {e!r}")
     _exit_process(0)
 
 if __name__ == "__main__":

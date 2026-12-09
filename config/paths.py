@@ -88,6 +88,11 @@ def profiles_root() -> Path:
     return data_root() / "profiles"
 
 
+def next_profile_path() -> Path:
+    """One-shot handoff file (%APPDATA%\\Jarvis\\next_profile) for clean-restart profile switch (B1.8)."""
+    return data_root() / "next_profile"
+
+
 def active_profile_id() -> str:
     with _PROFILE_LOCK:
         if _ACTIVE_PROFILE_ID:

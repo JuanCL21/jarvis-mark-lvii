@@ -2504,7 +2504,7 @@ class MainWindow(QMainWindow):
         self.close()
 
     def _trigger_switch_profile(self) -> None:
-        """Show profile selector ('¿Quién eres?') and notify callback on switch (B1.1)."""
+        """Show profile selector ('¿Quién eres?') and perform clean restart for the chosen person (B1.8)."""
         from core.profiles import list_profiles
         from gui.overlays import ProfileSelectorDialog
 
@@ -2516,13 +2516,15 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         cw = self.centralWidget()
-        dlg = ProfileSelectorDialog(profs, parent=cw)
+        dlg = ProfileSelectorDialog(profs, parent=cw, restart_mode=True)
         dlg.setGeometry((cw.width() - 380) // 2, (cw.height() - 340) // 2, 380, 340)
 
         def _on_sel(pid: str) -> None:
-            self._log.append_log(f"SYS: Perfil cambiado a '{pid}'.")
+            self._log.append_log(f"SYS: Reiniciando JARVIS para cambiar al perfil '{pid}'...")
+            self._relaunch_on_exit = True
             if self.on_switch_profile:
                 self.on_switch_profile()
+            self.request_real_quit()
 
         dlg.selected.connect(_on_sel)
         dlg.show()

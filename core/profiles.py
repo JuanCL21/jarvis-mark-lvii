@@ -267,6 +267,90 @@ def select_profile(pid: str, *, pin: str = "") -> tuple[bool, str]:
     return True, ""
 
 
+def write_next_profile(pid: str) -> Path:
+    """Write a one-shot target profile ID to %APPDATA%\\Jarvis\\next_profile (B1.8)."""
+    clean_id = paths.sanitize_profile_id(pid)
+    target = paths.next_profile_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(clean_id + "\n", encoding="utf-8")
+    os.replace(tmp, target)
+    return target
+
+
+def consume_next_profile() -> str | None:
+    """Read and immediately delete %APPDATA%\\Jarvis\\next_profile (one-time use)."""
+    target = paths.next_profile_path()
+    if not target.is_file():
+        return None
+    try:
+        raw = target.read_text(encoding="utf-8").strip()
+    except Exception:
+        raw = ""
+    try:
+        target.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return paths.sanitize_profile_id(raw) if raw else None
+
+
+def resolve_startup_profile(
+    *,
+    pin_provider: Any = None,
+) -> tuple[bool, str, str]:
+    """Resolve the startup profile, consuming `next_profile` if present and checking PIN.
+
+    Returns `(ok, profile_id, error_message)`.
+    """
+    next_pid = consume_next_profile()
+    if next_pid:
+        cfg = paths.profile_config_path(next_pid)
+        if not cfg.is_file():
+            return False, next_pid, f"Perfil '{next_pid}' no encontrado."
+        prof = load_profile(next_pid)
+        if prof.get("pin_hash"):
+            pin = str(pin_provider(prof) or "") if callable(pin_provider) else ""
+            if not verify_pin(pin, prof.get("pin_hash")):
+                return False, next_pid, "PIN incorrecto."
+        paths.set_active_profile(next_pid)
+        return True, next_pid, ""
+    return True, paths.active_profile_id(), ""
+
+
+def relaunch_jarvis(
+    *,
+    repo_root: Path | None = None,
+    spawn_fn: Any = None,
+) -> bool:
+    """Spawn a fresh JARVIS process via run.ps1 (Windows) or python main.py for clean profile switch."""
+    import subprocess
+    import sys
+
+    root = Path(repo_root) if repo_root is not None else paths.repo_root()
+    if sys.platform == "win32" and (root / "run.ps1").is_file():
+        cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            str(root / "run.ps1"),
+        ]
+        kwargs: dict[str, Any] = {
+            "cwd": str(root),
+            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS,
+        }
+    else:
+        cmd = [sys.executable, str(root / "main.py")]
+        kwargs = {"cwd": str(root), "start_new_session": True}
+
+    runner = spawn_fn or subprocess.Popen
+    runner(cmd, **kwargs)
+    return True
+
+
 def is_tool_allowed(tool_name: str, profile: dict[str, Any] | None = None) -> bool:
     """Return True if `tool_name` is allowed by the active/given profile (B1.2)."""
     prof = profile if profile is not None else load_profile()
