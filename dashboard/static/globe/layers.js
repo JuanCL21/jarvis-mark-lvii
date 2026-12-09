@@ -13,8 +13,8 @@
 import * as THREE from 'three';
 
 const DEG2RAD = Math.PI / 180.0;
-const QUAKE_RADIUS = 50.32;
-const DISASTER_RADIUS = 50.52;
+const QUAKE_RADIUS = 50.28;
+const DISASTER_RADIUS = 51.15;
 const RECENT_MS = 24 * 3600 * 1000;
 
 // Scratch objects (zero allocations in hot paths)
@@ -471,7 +471,7 @@ export class GlobeLayers {
       const alert = parseAlertLevel(ev);
       iconArr[i] = DISASTER_TYPE_INDEX[dtype] ?? 0;
 
-      const size = alert === 'Red' ? 2.5 : alert === 'Orange' ? 2.1 : 1.75;
+      const size = alert === 'Red' ? 3.3 : alert === 'Orange' ? 2.85 : 2.45;
       latLonToVec3(ev.lat, ev.lon, DISASTER_RADIUS, _pos);
       _norm.copy(_pos).normalize();
       const upRef = Math.abs(_norm.y) > 0.96 ? _upAlt : _up;
