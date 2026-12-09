@@ -1,0 +1,266 @@
+/* dashboard/static/globe/globe.css — Minimalist dark HUD theme (G2) */
+:root {
+  --bg: #020617;
+  --panel: rgba(8, 14, 26, 0.88);
+  --border: rgba(56, 189, 248, 0.28);
+  --border-strong: rgba(0, 240, 255, 0.65);
+  --accent: #00f0ff;
+  --text: #e2e8f0;
+  --dim: #94a3b8;
+  --mono: ui-monospace, "Cascadia Code", "Consolas", "Courier New", monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  user-select: none;
+}
+
+#globe-app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 50%, #071226 0%, #020617 75%);
+}
+
+#globe-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+#globe-stage:active {
+  cursor: grabbing;
+}
+
+#globe-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── Top HUD bars (non-overlapping layout) ── */
+.hud-top-left {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.brand-pill,
+.hover-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.8px;
+  backdrop-filter: blur(8px);
+}
+
+.brand-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.brand-title {
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+}
+
+#hover-name {
+  color: var(--text);
+  text-transform: uppercase;
+}
+
+.hud-top-right {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-btn {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 7px 13px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.hud-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--accent);
+  background: rgba(0, 240, 255, 0.1);
+}
+
+/* ── Minimal G2 Country Card ── */
+.country-card {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  width: 300px;
+  z-index: 30;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 22px rgba(0, 240, 255, 0.12);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.country-card.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-8px);
+}
+
+.country-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 14px;
+  background: rgba(13, 21, 39, 0.9);
+  border-bottom: 1px solid var(--border);
+}
+
+.country-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.country-flag {
+  font-size: 1.7rem;
+  line-height: 1;
+}
+
+.country-name {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.country-iso {
+  display: inline-block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--dim);
+  letter-spacing: 1px;
+}
+
+.card-close {
+  background: transparent;
+  border: none;
+  color: var(--dim);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.card-close:hover {
+  color: #f87171;
+}
+
+.country-card-body {
+  padding: 12px 14px;
+}
+
+.clock-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--mono);
+}
+
+.clock-label {
+  font-size: 0.68rem;
+  color: var(--dim);
+  letter-spacing: 1px;
+}
+
+.clock-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 2px;
+  background: rgba(0, 240, 255, 0.08);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+/* ── Bottom footer ── */
+.hud-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  padding: 0 16px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(4, 8, 18, 0.85);
+  border-top: 1px solid rgba(56, 189, 248, 0.16);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--dim);
+}
+
+.footer-sep {
+  opacity: 0.35;
+}

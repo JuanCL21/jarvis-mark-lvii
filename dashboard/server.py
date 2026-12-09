@@ -771,6 +771,7 @@ class DashboardServer:
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
+        self._loopback_keys: set[str]     = set()
         self._throttle                    = _Throttle()
         self._device_sessions: dict[str, dict] = {}  # device_token → {session_key, issued_at}
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
@@ -807,12 +808,41 @@ class DashboardServer:
 
     # ── one-time key management ───────────────────────────────────────────
 
-    def new_key(self, expiry_secs: int = 600) -> str:
+    def new_key(self, expiry_secs: int = 600, *, loopback_only: bool = False) -> str:
         now = time.time()
         self._pending_keys = {k: v for k, v in self._pending_keys.items() if v > now}
+        self._loopback_keys &= set(self._pending_keys.keys())
         key = ''.join(secrets.choice(_KEY_CHARS) for _ in range(8))
         self._pending_keys[key] = now + expiry_secs
+        if loopback_only:
+            self._loopback_keys.add(key)
         return key
+
+    @staticmethod
+    def _validate_next_path(next_path: str) -> str | None:
+        """Validate an internal redirect path for /auto-login (prevents open redirects).
+
+        Accepts empty string (defaults to '/') or internal paths starting with a
+        single '/' without '//', backslashes, schemes, or control characters.
+        Returns None if invalid.
+        """
+        if not next_path:
+            return "/"
+        if (
+            not next_path.startswith("/")
+            or next_path.startswith("//")
+            or "\\" in next_path
+            or "://" in next_path
+            or ":" in next_path
+            or "@" in next_path
+            or not re.fullmatch(r"/[A-Za-z0-9/_-]*", next_path)
+        ):
+            return None
+        return next_path
+
+    @staticmethod
+    def _is_loopback_host(host: str) -> bool:
+        return host in ("127.0.0.1", "::1", "localhost")
 
     @staticmethod
     def _read_config() -> dict:
@@ -954,6 +984,41 @@ class DashboardServer:
                     .replace("__PORT__", str(SECURE_PORT if self._ssl_enabled() else PORT)))
             return HTMLResponse(html)
 
+        @app.get("/globe", response_class=HTMLResponse)
+        async def globe_page():
+            globe_index = STATIC_DIR / "globe" / "index.html"
+            if not globe_index.is_file():
+                return HTMLResponse("Globe assets not found", status_code=404)
+            return HTMLResponse(globe_index.read_text(encoding="utf-8"))
+
+        @app.get("/globe/{asset_path:path}")
+        async def globe_asset(asset_path: str):
+            if (
+                not asset_path
+                or ":" in asset_path
+                or "\\" in asset_path
+                or ".." in asset_path
+                or "\x00" in asset_path
+                or asset_path.startswith("/")
+            ):
+                return JSONResponse({"error": "Invalid path"}, status_code=400)
+            globe_root = (STATIC_DIR / "globe").resolve()
+            target = (globe_root / asset_path).resolve()
+            if not target.is_relative_to(globe_root) or not target.is_file():
+                return JSONResponse({"error": "Not found"}, status_code=404)
+            media_map = {
+                ".js": "application/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".json": "application/json; charset=utf-8",
+                ".html": "text/html; charset=utf-8",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".png": "image/png",
+                ".txt": "text/plain; charset=utf-8",
+                ".md": "text/markdown; charset=utf-8",
+            }
+            return FileResponse(str(target), media_type=media_map.get(target.suffix.lower()))
+
         @app.post("/login")
         async def login(req: Request):
             who  = _who(req)
@@ -972,8 +1037,11 @@ class DashboardServer:
             entered = str(body.get("pin", "")).strip().upper()
             now     = time.time()
             if entered in self._pending_keys and self._pending_keys[entered] > now:
+                if entered in self._loopback_keys and not self._is_loopback_host(who):
+                    return JSONResponse({"ok": False, "error": "Loopback only key"}, status_code=403)
                 self._throttle.clear(who)
                 del self._pending_keys[entered]          # one-time use
+                self._loopback_keys.discard(entered)
                 tok = secrets.token_urlsafe(32)
                 self._tokens[tok] = time.time()
                 self._token_keys[tok] = entered
@@ -990,8 +1058,11 @@ class DashboardServer:
                                 status_code=401)
 
         @app.get("/auto-login")
-        async def auto_login(req: Request, key: str = ""):
-            """QR code target — validates one-time key, creates session, redirects phone."""
+        async def auto_login(req: Request, key: str = "", next: str = ""):
+            """QR / local globe target — validates one-time key, creates session, redirects."""
+            target_next = self._validate_next_path(next)
+            if target_next is None:
+                return JSONResponse({"ok": False, "error": "Invalid redirect path"}, status_code=400)
             who  = _who(req)
             wait = self._throttle.blocked_for(who)
             if wait > 0:
@@ -1016,8 +1087,12 @@ class DashboardServer:
 <p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
 </div></body></html>""", status_code=401)
 
+            if key in self._loopback_keys and not self._is_loopback_host(who):
+                return JSONResponse({"ok": False, "error": "Loopback only key"}, status_code=403)
+
             self._throttle.clear(who)
             del self._pending_keys[key]
+            self._loopback_keys.discard(key)
             tok     = secrets.token_urlsafe(32)
             dev_tok = secrets.token_urlsafe(32)
             self._tokens[tok] = time.time()
@@ -1034,6 +1109,7 @@ class DashboardServer:
                 {"type": "sys", "text": "Remote connection established via QR code."}
             ))
 
+            next_js = json.dumps(target_next)
             return HTMLResponse(f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
 <style>
@@ -1046,7 +1122,7 @@ class DashboardServer:
   sessionStorage.setItem('jarvis_token','{tok}');
   sessionStorage.setItem('jarvis_key','{key}');
   localStorage.setItem('jarvis_device_token','{dev_tok}');
-  setTimeout(function(){{location.replace('/')}},400);
+  setTimeout(function(){{location.replace({next_js})}},150);
 </script>
 <p>Connecting to JARVIS…</p>
 </body></html>""")

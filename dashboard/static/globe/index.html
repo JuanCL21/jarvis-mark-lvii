@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JARVIS — Globo de Inteligencia Mundial</title>
+  <link rel="stylesheet" href="/globe/globe.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/globe/vendor/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="globe-app">
+    <div id="globe-stage" aria-label="Globo terráqueo interactivo 3D"></div>
+
+    <!-- Top-left HUD readout -->
+    <header class="hud-top-left">
+      <div class="brand-pill">
+        <span class="brand-dot"></span>
+        <span class="brand-title">JARVIS · WORLD INTEL</span>
+      </div>
+      <div class="hover-pill" id="hover-readout">
+        <span class="pulse-dot"></span>
+        <span id="hover-name">EN ESPERA DE ENTRADA…</span>
+      </div>
+    </header>
+
+    <!-- Top-right HUD actions -->
+    <div class="hud-top-right">
+      <button type="button" class="hud-btn" id="btn-reset-view" title="Volver a vista global">VISTA GLOBAL</button>
+      <a class="hud-btn hud-link" href="/" title="Volver al panel principal">PANEL</a>
+    </div>
+
+    <!-- Minimal G2 Country Card (name_es, local time, Unicode flag) -->
+    <aside class="country-card hidden" id="country-card" aria-live="polite">
+      <div class="country-card-head">
+        <div class="country-card-title-wrap">
+          <span class="country-flag" id="country-flag" aria-hidden="true"></span>
+          <div>
+            <h2 class="country-name" id="country-name">—</h2>
+            <span class="country-iso" id="country-iso">—</span>
+          </div>
+        </div>
+        <button type="button" class="card-close" id="btn-close-card" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="country-card-body">
+        <div class="clock-row">
+          <span class="clock-label">HORA LOCAL</span>
+          <span class="clock-value" id="country-clock">--:--</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Bottom status bar -->
+    <footer class="hud-footer">
+      <span id="coords-readout">LAT: --.-° · LON: --.-°</span>
+      <span class="footer-sep">|</span>
+      <span id="status-readout">INICIALIZANDO…</span>
+    </footer>
+  </div>
+
+  <script type="module" src="/globe/globe.js"></script>
+</body>
+</html>
