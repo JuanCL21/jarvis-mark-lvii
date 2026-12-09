@@ -227,3 +227,30 @@ def test_aj7_app_html_requires_encryption_and_shows_visible_error():
     assert "body: JSON.stringify({ enc })" in html
     assert "ws.send(JSON.stringify({ type: 'command', enc }))" in html
     assert "await _encryptOrError(txt)" in html
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ9 — dashboard/static/login.html key length matches DashboardServer.new_key()
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj9_login_html_key_length_matches_new_key():
+    import re
+
+    srv = ds.DashboardServer()
+    expected_len = len(srv.new_key(expiry_secs=60))
+    assert expected_len == 8
+
+    html = (ds.BASE_DIR / "dashboard" / "static" / "login.html").read_text(encoding="utf-8")
+
+    m_max = re.search(r'id="key"[^>]*maxlength="(\d+)"', html)
+    assert m_max is not None
+    assert int(m_max.group(1)) == expected_len
+
+    m_auto = re.search(r"inp\.value\.length\s*===\s*(\d+)", html)
+    assert m_auto is not None
+    assert int(m_auto.group(1)) == expected_len
+
+    m_min = re.search(r"key\.length\s*<\s*(\d+)", html)
+    assert m_min is not None
+    assert int(m_min.group(1)) == expected_len
+
