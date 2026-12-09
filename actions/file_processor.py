@@ -650,6 +650,93 @@ def _process_json(path: Path, action: str, params: dict, speak=None) -> str:
 
     return _process_json(path, "analyze", {"instruction": action})
 
+
+def _xml_element_to_dict(elem) -> dict | str:
+    """Convert an ElementTree node into a JSON-serializable structure."""
+    node: dict = {}
+    if elem.attrib:
+        node["@attributes"] = dict(elem.attrib)
+    children = list(elem)
+    if children:
+        grouped: dict[str, list] = {}
+        for child in children:
+            grouped.setdefault(child.tag, []).append(_xml_element_to_dict(child))
+        for tag, items in grouped.items():
+            node[tag] = items[0] if len(items) == 1 else items
+    text = (elem.text or "").strip()
+    if text:
+        if node:
+            node["#text"] = text
+        else:
+            return text
+    return node
+
+
+def _process_xml(path: Path, action: str, params: dict, speak=None) -> str:
+    """Parse and process XML safely using defusedxml (blocks XXE/DTD/entity bombs)."""
+    from defusedxml import DefusedXmlException
+    from defusedxml import ElementTree as DefusedET
+    import xml.etree.ElementTree as _StdET
+
+    action = action or "analyze"
+    try:
+        raw = path.read_bytes()
+        root = DefusedET.fromstring(
+            raw,
+            forbid_dtd=True,
+            forbid_entities=True,
+            forbid_external=True,
+        )
+    except DefusedXmlException as e:
+        return f"Unsafe XML rejected: {e}"
+    except Exception as e:
+        return f"Invalid XML: {e}"
+
+    if action == "validate":
+        return (
+            f"Valid XML. Root: <{root.tag}>, "
+            f"children: {len(list(root))}, size: {_file_size_str(path)}"
+        )
+
+    if action == "info":
+        total = sum(1 for _ in root.iter())
+        child_tags = sorted({c.tag for c in root})
+        return (
+            f"XML Info — Root: <{root.tag}> | Elements: {total} | "
+            f"Direct children: {len(list(root))} ({', '.join(child_tags[:10]) or 'none'}) | "
+            f"Size: {_file_size_str(path)}"
+        )
+
+    if action == "format":
+        _StdET.indent(root, space="  ")
+        formatted = '<?xml version="1.0" encoding="UTF-8"?>\n' + _StdET.tostring(
+            root, encoding="unicode"
+        )
+        out = _output_path(path, "formatted", ".xml")
+        out.write_text(formatted, encoding="utf-8")
+        return f"Formatted XML saved: {out.name}"
+
+    if action == "to_json":
+        converted = {root.tag: _xml_element_to_dict(root)}
+        out = _output_path(path, "converted", ".json")
+        out.write_text(json.dumps(converted, indent=2, ensure_ascii=False), encoding="utf-8")
+        return f"Converted XML to JSON. Saved: {out.name}"
+
+    if action in ("analyze", "summarize", "extract"):
+        _StdET.indent(root, space="  ")
+        preview = _StdET.tostring(root, encoding="unicode")[:8000]
+        prompt = f"Task: {action} this XML data:\n{preview}"
+        if params.get("instruction"):
+            prompt = f"{params['instruction']}\n\nXML data:\n{preview}"
+        try:
+            model = _gemini_client()
+            response = model.generate_content(prompt)
+            return response.text.strip()
+        except Exception as e:
+            return f"AI processing failed: {e}"
+
+    return _process_xml(path, "analyze", {"instruction": action})
+
 def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
     action  = action or "explain"
     content = path.read_text(encoding="utf-8", errors="ignore")
@@ -1052,7 +1139,7 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
         "csv":     lambda p, a, pm, s: _process_data(p, "csv",   a, pm, s),
         "excel":   lambda p, a, pm, s: _process_data(p, "excel", a, pm, s),
         "json":    _process_json,
-        "xml":     lambda p, a, pm, s: _process_json(p, a, pm, s),  
+        "xml":     _process_xml,
         "code":    _process_code,
         "audio":   _process_audio,
         "video":   _process_video,

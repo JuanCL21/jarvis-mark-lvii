@@ -166,3 +166,52 @@ def test_a2_4_youtube_video_no_tkinter_respects_url_hud_signal_and_co_default(mo
         res_tr = yt.youtube_video({"action": "trending"}, player=player)
     m_trend.assert_called_once_with(region="CO", max_results=8)
     assert "CO" in res_tr
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A2.5 — file_processor: real XML parser with defusedxml
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a2_5_file_processor_xml_with_defusedxml(tmp_path):
+    import json
+    import actions.file_processor as fp
+
+    valid_xml = tmp_path / "catalog.xml"
+    valid_xml.write_text(
+        '<?xml version="1.0"?><catalog><book id="1"><title>Dune</title></book></catalog>',
+        encoding="utf-8",
+    )
+
+    res_val = fp.file_processor({"file_path": str(valid_xml), "action": "validate"})
+    assert "Valid XML" in res_val and "<catalog>" in res_val
+
+    res_info = fp.file_processor({"file_path": str(valid_xml), "action": "info"})
+    assert "<catalog>" in res_info and "book" in res_info
+
+    res_fmt = fp.file_processor({"file_path": str(valid_xml), "action": "format"})
+    assert "Formatted XML saved:" in res_fmt
+    formatted_path = tmp_path / "catalog_formatted.xml"
+    assert formatted_path.exists()
+    assert "\n  <book" in formatted_path.read_text(encoding="utf-8")
+
+    res_json = fp.file_processor({"file_path": str(valid_xml), "action": "to_json"})
+    assert "Converted XML to JSON" in res_json
+    converted = json.loads((tmp_path / "catalog_converted.json").read_text(encoding="utf-8"))
+    assert converted["catalog"]["book"]["title"] == "Dune"
+
+    # XXE / DTD entity bomb must be rejected by defusedxml
+    xxe_xml = tmp_path / "xxe.xml"
+    xxe_xml.write_text(
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>'
+        '<root>&xxe;</root>',
+        encoding="utf-8",
+    )
+    res_xxe = fp.file_processor({"file_path": str(xxe_xml), "action": "validate"})
+    assert "Unsafe XML rejected" in res_xxe
+
+    # Malformed XML returns Invalid XML (not Invalid JSON)
+    bad_xml = tmp_path / "broken.xml"
+    bad_xml.write_text("<root><unclosed></root>", encoding="utf-8")
+    res_bad = fp.file_processor({"file_path": str(bad_xml), "action": "validate"})
+    assert "Invalid XML" in res_bad
