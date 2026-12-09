@@ -53,6 +53,7 @@ _ALLOWED_WEB_SCHEMES = frozenset({"http", "https"})
 # Internal scheme whitelist: only trusted internal callers may open these.
 _INTERNAL_SCHEME_WHITELIST: dict[str, frozenset[str]] = {
     "computer_settings": frozenset({"ms-settings"}),
+    "appidentity":       frozenset({"ms-settings"}),
 }
 
 
@@ -314,8 +315,24 @@ def _say(player, instruction: str) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 #  Launch + verify, off the conversation's thread
 # ─────────────────────────────────────────────────────────────────────────────
+def _is_alias_resolved_uri(spoken: str, resolved: str) -> bool:
+    """True when ``spoken`` had no URI scheme of its own, and ``appidentity.ALIASES``
+    resolved it to an exact whitelisted OS URI (e.g. ``settings`` → ``ms-settings:``).
+    """
+    if not resolved or _detect_uri_scheme(spoken) is not None:
+        return False
+    scheme = _detect_uri_scheme(resolved)
+    if scheme not in _INTERNAL_SCHEME_WHITELIST["appidentity"]:
+        return False
+    known_targets = {
+        mapping.get(_SYSTEM) for mapping in appidentity.ALIASES.values()
+        if mapping.get(_SYSTEM)
+    }
+    return resolved in known_targets
+
+
 def _launch_and_verify(player, spoken: str, launcher_name: str,
-                       before: set[int]) -> None:
+                       before: set[int], *, from_alias: bool = False) -> None:
     """The part that takes seconds. Speaks ONLY when something needs saying.
 
     Silence means it worked: the window is on the user's screen and a second
@@ -323,10 +340,13 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
     whatsapp_call.py applies to a phone that is already ringing.
     """
     try:
-        launcher = _LAUNCHERS[_SYSTEM]
-        requested = launcher(launcher_name)
-        if not requested and launcher_name.lower() != spoken.lower():
-            requested = launcher(spoken)
+        if from_alias and _is_alias_resolved_uri(spoken, launcher_name):
+            requested = launch_internal_uri(launcher_name, caller="appidentity")
+        else:
+            launcher = _LAUNCHERS[_SYSTEM]
+            requested = launcher(launcher_name)
+            if not requested and launcher_name.lower() != spoken.lower():
+                requested = launcher(spoken)
 
         appeared = appidentity.wait_for_launch(
             spoken, before, timeout=_LAUNCH_TIMEOUT
@@ -425,12 +445,14 @@ def open_app(parameters=None, response=None, player=None,
               f"app that is only in the tray.")
 
     launcher_name = appidentity.launcher_name(spoken)
+    from_alias = _is_alias_resolved_uri(spoken, launcher_name)
     before = appidentity.snapshot()
     _log(player, f"JARVIS: Opening {spoken}…")
 
     threading.Thread(
         target=_launch_and_verify,
         args=(player, spoken, launcher_name, before),
+        kwargs={"from_alias": from_alias},
         daemon=True, name=f"open-app-{spoken[:20]}",
     ).start()
 

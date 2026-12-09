@@ -442,3 +442,46 @@ def test_a1_7_game_updater_restores_pyautogui_failsafe_on_return_and_error(monke
     with pytest.raises(RuntimeError, match="boom"):
         gu._handle_install_dialog_pyautogui("Cyberpunk", {"letter": "D"})
     assert fake_pag.FAILSAFE is True
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  AJ2 — open_app("settings") allowed via appidentity alias; raw ms-settings:* blocked
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_aj2_open_app_settings_alias_opens_but_raw_ms_settings_blocked(monkeypatch):
+    import threading
+    import actions.open_app as oa
+
+    monkeypatch.setattr(oa, "_SYSTEM", "Windows")
+    monkeypatch.setattr(oa.appidentity, "_OS", "Windows")
+    monkeypatch.setattr(oa.appidentity, "running", lambda *a, **kw: [])
+    monkeypatch.setattr(oa.appidentity, "snapshot", lambda: set())
+    monkeypatch.setattr(oa.appidentity, "wait_for_launch", lambda *a, **kw: None)
+
+    started_threads: list[threading.Thread] = []
+    real_thread = threading.Thread
+
+    def _track_thread(*args, **kwargs):
+        t = real_thread(*args, **kwargs)
+        started_threads.append(t)
+        return t
+
+    monkeypatch.setattr(oa.threading, "Thread", _track_thread)
+
+    # 1. open_app("settings") resolves through appidentity.ALIASES -> launch_internal_uri("ms-settings:")
+    with patch.object(oa.os, "startfile", create=True) as m_start, \
+         patch.object(oa, "_desktop_search") as m_search:
+        res_ok = oa.open_app({"app_name": "settings"})
+        for t in started_threads:
+            t.join(timeout=3)
+    assert "status=started" in res_ok
+    m_start.assert_called_once_with("ms-settings:")
+    m_search.assert_not_called()
+
+    # 2. Raw "ms-settings:privacy" from model is still blocked immediately
+    with patch.object(oa.os, "startfile", create=True) as m_start2, \
+         patch.object(oa, "_desktop_search") as m_search2:
+        res_bad = oa.open_app({"app_name": "ms-settings:privacy"})
+    assert "status=failed" in res_bad
+    m_start2.assert_not_called()
+    m_search2.assert_not_called()
