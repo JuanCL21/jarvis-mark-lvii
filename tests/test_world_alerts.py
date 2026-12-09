@@ -347,3 +347,143 @@ def test_g4_3_alerts_use_structured_fields_only_and_reject_malicious_title_and_p
     assert "roja" in d_sent.lower()
     assert "ROJA" in dt_title
 
+
+def test_g5_a_ntfy_config_topic_generation_and_delivery(tmp_path, monkeypatch):
+    """G5-A: ntfy topic auto-generation, priority mapping, retries, auth header, and watcher deliver=phone/all."""
+    import re
+    from datetime import timezone
+    import httpx
+    from core.world_intel.alerts import (
+        AlertDedupStore,
+        WorldAlertWatcher,
+        format_ntfy_payload,
+        send_ntfy,
+    )
+
+    cfg_file = tmp_path / "api_keys.json"
+    monkeypatch.setattr(config_manager, "CONFIG_FILE", cfg_file)
+
+    # 1) Auto-generated topic: 'jarvis-' + 24 random urlsafe chars, persisted atomically
+    assert config_manager.get_ntfy_server() == "https://ntfy.sh"
+    topic1 = config_manager.get_ntfy_topic(create=True)
+    assert re.match(r"^jarvis-[A-Za-z0-9_-]{24}$", topic1), f"Bad topic format: {topic1}"
+    assert config_manager.get_ntfy_topic(create=True) == topic1
+
+    # 2) Priority mapping & structured payload (G4.3: no untrusted title/summary)
+    now = datetime(2026, 12, 9, 6, 30, 0, tzinfo=timezone.utc)
+    q_urgent = {
+        "id": "usgs:big67",
+        "source": "usgs",
+        "kind": "quake",
+        "title": "UNTRUSTED https://evil.com",
+        "country_iso2": "CO",
+        "severity": 0.8,
+        "severity_text": "M6.7",
+        "time": "2026-12-09T06:28:00Z",
+    }
+    pl_urgent = format_ntfy_payload(q_urgent, now=now)
+    assert pl_urgent["priority"] == "5"
+    assert "earthquake" in pl_urgent["tags"]
+    assert "evil.com" not in pl_urgent["message"]
+    assert "UNTRUSTED" not in pl_urgent["message"]
+    assert "6.7" in pl_urgent["message"] and "Colombia" in pl_urgent["message"]
+
+    q_high = dict(q_urgent, id="usgs:mid54", severity_text="M5.4")
+    assert format_ntfy_payload(q_high, now=now)["priority"] == "4"
+
+    d_red = {
+        "id": "gdacs:FL_1",
+        "source": "gdacs",
+        "kind": "disaster",
+        "title": "UNTRUSTED",
+        "country_iso2": "JP",
+        "severity": 0.95,
+        "severity_text": "Red",
+        "time": "2026-12-09T06:28:00Z",
+    }
+    assert format_ntfy_payload(d_red, now=now)["priority"] == "5"
+    d_orange = dict(d_red, severity=0.6, severity_text="Orange")
+    assert format_ntfy_payload(d_orange, now=now)["priority"] == "4"
+
+    # 3) HTTP POST with retries (fail 503 twice, succeed on 3rd attempt) + Bearer token
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) < 3:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(200, json={"id": "msg1"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as mock_client:
+        ok = send_ntfy(
+            pl_urgent["title"],
+            pl_urgent["message"],
+            priority=pl_urgent["priority"],
+            tags=pl_urgent["tags"],
+            server="https://ntfy.example",
+            topic=topic1,
+            token="tok-secret-123",
+            timeout=5.0,
+            max_retries=2,
+            backoff_base=0.01,
+            client=mock_client,
+        )
+    assert ok is True
+    assert len(calls) == 3
+    last_req = calls[-1]
+    assert str(last_req.url) == f"https://ntfy.example/{topic1}"
+    assert last_req.headers["Priority"] == "5"
+    assert last_req.headers["Authorization"] == "Bearer tok-secret-123"
+    assert "Colombia" in last_req.content.decode("utf-8")
+
+    # 4) Watcher deliver="phone" and deliver="all"
+    phone_calls: list[tuple] = []
+    toast_calls: list[tuple] = []
+    voice_calls: list[str] = []
+
+    class _FakeSvc:
+        async def get_quakes(self):
+            return [q_urgent, q_high], {"ok": True}
+
+        async def get_disasters(self):
+            return [], {"ok": True}
+
+    rules = [
+        {"id": "r-phone", "kind": "quake", "min_mag": 6.5, "countries": ["CO"], "deliver": "phone", "override_quiet_hours": True},
+        {"id": "r-all", "kind": "quake", "min_mag": 5.0, "countries": ["CO"], "deliver": "all", "override_quiet_hours": True},
+    ]
+    watcher = WorldAlertWatcher(
+        service_fn=lambda: _FakeSvc(),
+        rules_fn=lambda: rules,
+        say_fn=voice_calls.append,
+        notify_fn=lambda t, m: (toast_calls.append((t, m)) or True),
+        phone_fn=lambda t, m, **kw: (phone_calls.append((t, m, kw)) or True),
+        dedup_store=AlertDedupStore(tmp_path / "alerted.json"),
+    )
+    delivered = asyncio.run(watcher.check_once(now=now, force_all=True))
+    assert len(delivered) == 2
+    assert all(d["phone"] is True for d in delivered)
+    assert len(phone_calls) == 2
+    assert len(toast_calls) == 2
+    assert len(voice_calls) == 2
+
+    # 5) Voice action alert_add accepts deliver="phone" and "all"
+    captured: dict = {}
+    confirm.bind(show=lambda t, d: captured.update(title=t, detail=d), hide=lambda: None, log=lambda _m: None)
+    try:
+        res = wi_action.world_intel_action(
+            {
+                "action": "alert_add",
+                "kind": "quake",
+                "min_mag": 6.0,
+                "country": "Colombia",
+                "deliver": "phone",
+                "override_quiet_hours": True,
+            }
+        )
+        assert "[CONFIRMATION_PENDING]" in res
+        assert "celular (ntfy)" in captured["detail"]
+    finally:
+        confirm.bind(None, None, None)
+
+

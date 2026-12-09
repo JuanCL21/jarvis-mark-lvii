@@ -1048,5 +1048,75 @@ def save_world_quake_alerts(enabled: bool) -> None:
         save_world_alerts(rules)
 
 
+# ── ntfy phone notifications (G5-A) ─────────────────────────────────────────
+
+DEFAULT_NTFY_SERVER: str = "https://ntfy.sh"
+
+
+def generate_ntfy_topic() -> str:
+    """Generate a high-entropy unguessable ntfy topic: 'jarvis-' + 24 urlsafe chars."""
+    import secrets
+
+    return "jarvis-" + secrets.token_urlsafe(18)[:24]
+
+
+def get_ntfy_server() -> str:
+    """Return configured ntfy server base URL without trailing slash (default https://ntfy.sh)."""
+    raw = str(load_api_keys().get("ntfy_server") or "").strip().rstrip("/")
+    if raw.startswith("https://") or raw.startswith("http://"):
+        return raw
+    return DEFAULT_NTFY_SERVER
+
+
+@_locked
+def _ensure_ntfy_topic_locked() -> str:
+    data = _read_for_write()
+    existing = str(data.get("ntfy_topic") or "").strip()
+    if existing:
+        return existing
+    topic = generate_ntfy_topic()
+    data["ntfy_topic"] = topic
+    ensure_config_dir()
+    _write_config(data)
+    return topic
+
+
+def get_ntfy_topic(*, create: bool = True) -> str:
+    """Return configured ntfy topic; auto-generates and persists one on first use if create=True."""
+    existing = str(load_api_keys().get("ntfy_topic") or "").strip()
+    if existing:
+        return existing
+    if not create:
+        return ""
+    return _ensure_ntfy_topic_locked()
+
+
+def get_ntfy_token() -> str:
+    """Return optional ntfy Bearer token (empty string if unset)."""
+    return str(load_api_keys().get("ntfy_token") or "").strip()
+
+
+def save_ntfy_config(
+    *,
+    server: str | None = None,
+    topic: str | None = None,
+    token: str | None = None,
+) -> None:
+    """Persist ntfy_server / ntfy_topic / ntfy_token in config/api_keys.json."""
+    updates: dict = {}
+    if server is not None:
+        cleaned = str(server).strip().rstrip("/")
+        updates["ntfy_server"] = cleaned if cleaned.startswith(("https://", "http://")) else DEFAULT_NTFY_SERVER
+    if topic is not None:
+        cleaned_t = str(topic).strip()
+        if cleaned_t:
+            updates["ntfy_topic"] = cleaned_t
+    if token is not None:
+        updates["ntfy_token"] = str(token).strip()
+    if updates:
+        _patch_config(**updates)
+
+
+
 
 

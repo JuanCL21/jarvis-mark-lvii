@@ -82,6 +82,7 @@ from gui.overlays import (
     MemoryOverlay,
     PluginManagerOverlay,
     PluginSettingsOverlay,
+    PhoneAlertsOverlay,
     RemoteKeyOverlay,
     SetupOverlay,
 )
@@ -162,6 +163,7 @@ class MainWindow(QMainWindow):
         self._muted            = False
         self._current_file: str | None = None
         self._remote_overlay: RemoteKeyOverlay | None = None
+        self._phone_alerts_overlay: PhoneAlertsOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
 
         central = QWidget()
@@ -1184,6 +1186,13 @@ class MainWindow(QMainWindow):
                 (cw.height() - oh) // 2,
                 ow, oh,
             )
+        if self._phone_alerts_overlay and self._phone_alerts_overlay.isVisible():
+            ow, oh = PhoneAlertsOverlay._OW, PhoneAlertsOverlay._OH
+            self._phone_alerts_overlay.setGeometry(
+                (cw.width()  - ow) // 2,
+                (cw.height() - oh) // 2,
+                ow, oh,
+            )
         if self._customize_overlay and self._customize_overlay.isVisible():
             ow, oh = CustomizeOverlay._OW, CustomizeOverlay._OH
             self._customize_overlay.setGeometry(
@@ -1675,6 +1684,7 @@ class MainWindow(QMainWindow):
             return b
 
         _btn("◉  REMOTE CONTROL", self._open_remote, self._BTN_PRI)
+        _btn("📱  AVISOS AL CELULAR", self._open_phone_alerts)
         _btn("⊞  CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
         self._autostart_btn = _btn("◉  AUTO-START: OFF", self._toggle_autostart)
         self._close_tray_btn = _btn("◉  CLOSE ACTION: TRAY", self._toggle_close_to_tray)
@@ -2375,6 +2385,28 @@ class MainWindow(QMainWindow):
         ov.show()
         self._remote_overlay = ov
         self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
+
+    def _open_phone_alerts(self):
+        self._close_drawer()
+        from memory import config_manager
+
+        server = config_manager.get_ntfy_server()
+        topic = config_manager.get_ntfy_topic(create=True)
+        if self._phone_alerts_overlay:
+            self._phone_alerts_overlay._do_close()
+        cw = self.centralWidget()
+        ow, oh = PhoneAlertsOverlay._OW, PhoneAlertsOverlay._OH
+        ov = PhoneAlertsOverlay(server, topic, parent=cw)
+        ov.setGeometry(
+            (cw.width() - ow) // 2,
+            (cw.height() - oh) // 2,
+            ow,
+            oh,
+        )
+        ov.closed.connect(lambda: setattr(self, "_phone_alerts_overlay", None))
+        ov.show()
+        self._phone_alerts_overlay = ov
+        self._log.append_log(f"SYS: Avisos al celular (ntfy) listos — tema: {topic}")
 
     def _open_globe(self):
         self._close_controls()

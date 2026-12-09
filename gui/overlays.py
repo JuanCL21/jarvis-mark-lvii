@@ -1913,3 +1913,170 @@ class RemoteKeyOverlay(QWidget):
         self.closed.emit()
 
 
+class PhoneAlertsOverlay(QWidget):
+    """Floating overlay — ntfy phone alert QR code, topic, and live test button (G5-A)."""
+
+    closed = pyqtSignal()
+    _test_done_sig = pyqtSignal(bool)
+
+    _OW, _OH = 420, 440
+
+    def __init__(self, server: str, topic: str, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            PhoneAlertsOverlay {{
+                background: {C.PANEL};
+                border: {UI_BORDER_W}px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+            }}
+        """)
+        self._server = server.rstrip("/")
+        self._topic = topic
+        self._subscribe_url = f"{self._server}/{self._topic}"
+        self._test_done_sig.connect(self._on_test_done)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 16, 24, 16)
+        lay.setSpacing(6)
+
+        def _lbl(txt, fs=9, bold=False, color=C.PRI, align=Qt.AlignmentFlag.AlignCenter):
+            w = QLabel(txt)
+            w.setAlignment(align)
+            w.setFont(hud_font(fs, QFont.Weight.Bold if bold else QFont.Weight.Normal))
+            w.setStyleSheet(f"color: {color}; background: transparent;")
+            w.setWordWrap(True)
+            return w
+
+        lay.addWidget(_lbl("📱  AVISOS AL CELULAR (NTFY)", 12, True))
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
+        lay.addWidget(sep)
+
+        self._qr_label = QLabel()
+        self._qr_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._qr_label.setFixedSize(176, 176)
+        self._qr_label.setStyleSheet(
+            f"background: white; border-radius: {UI_RADIUS}px; padding: 4px;"
+        )
+        qr_row = QHBoxLayout()
+        qr_row.addStretch()
+        qr_row.addWidget(self._qr_label)
+        qr_row.addStretch()
+        lay.addLayout(qr_row)
+        self._render_qr(self._subscribe_url)
+
+        lay.addWidget(
+            _lbl(
+                "Instala la app ntfy en tu celular y escanea este QR o suscríbete manualmente al tema:",
+                8,
+                color=C.TEXT_DIM,
+            )
+        )
+
+        self._topic_lbl = QLabel(self._topic)
+        self._topic_lbl.setFont(hud_font(10, QFont.Weight.Bold))
+        self._topic_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._topic_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._topic_lbl.setStyleSheet(f"""
+            color: {C.ACC};
+            background: {C.PANEL2};
+            border: 1px solid {C.BORDER_B};
+            border-radius: {UI_RADIUS}px;
+            padding: 6px 8px;
+        """)
+        lay.addWidget(self._topic_lbl)
+
+        self._server_lbl = _lbl(f"Servidor: {self._server}", 8, color=C.TEXT_DIM)
+        lay.addWidget(self._server_lbl)
+
+        self._status_lbl = _lbl("", 8, color=C.TEXT_MED)
+        lay.addWidget(self._status_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self._test_btn = QPushButton("Probar notificación")
+        self._test_btn.setFixedHeight(32)
+        self._test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._test_btn.setStyleSheet(btn_css("primary"))
+        self._test_btn.clicked.connect(self._send_test)
+        btn_row.addWidget(self._test_btn, 1)
+
+        close_btn = QPushButton("Cerrar")
+        close_btn.setFixedHeight(32)
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(btn_css("dim"))
+        close_btn.clicked.connect(self._do_close)
+        btn_row.addWidget(close_btn)
+        lay.addLayout(btn_row)
+
+    def _render_qr(self, url: str) -> None:
+        try:
+            import qrcode as _qrmod
+            from io import BytesIO
+
+            qr = _qrmod.QRCode(
+                box_size=5,
+                border=2,
+                error_correction=_qrmod.constants.ERROR_CORRECT_M,
+            )
+            qr.add_data(url)
+            qr.make(fit=True)
+            img = qr.make_image(fill_color="black", back_color="white")
+            buf = BytesIO()
+            img.save(buf, format="PNG")
+            pix = QPixmap()
+            pix.loadFromData(buf.getvalue())
+            self._qr_label.setPixmap(
+                pix.scaled(
+                    168,
+                    168,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.FastTransformation,
+                )
+            )
+        except Exception:
+            self._qr_label.setText(self._topic[:16])
+
+    def _send_test(self) -> None:
+        import threading
+
+        self._test_btn.setEnabled(False)
+        self._status_lbl.setText("Enviando notificación de prueba...")
+        self._status_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+
+        def _worker() -> None:
+            ok = False
+            try:
+                from core.world_intel.alerts import send_ntfy
+
+                ok = send_ntfy(
+                    "JARVIS - Prueba de avisos",
+                    "Notificacion de prueba desde JARVIS. Tus avisos al celular funcionan correctamente.",
+                    priority="4",
+                    tags="white_check_mark,bell",
+                    server=self._server,
+                    topic=self._topic,
+                )
+            except Exception:
+                ok = False
+            self._test_done_sig.emit(bool(ok))
+
+        threading.Thread(target=_worker, name="ntfy-test", daemon=True).start()
+
+    def _on_test_done(self, ok: bool) -> None:
+        self._test_btn.setEnabled(True)
+        if ok:
+            self._status_lbl.setText("✓ Notificación enviada. Revisa la app ntfy en tu celular.")
+            self._status_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+        else:
+            self._status_lbl.setText("✕ No se pudo enviar la notificación. Verifica tu conexión.")
+            self._status_lbl.setStyleSheet("color: #f87171; background: transparent;")
+
+    def _do_close(self) -> None:
+        self.hide()
+        self.closed.emit()
+
+
+

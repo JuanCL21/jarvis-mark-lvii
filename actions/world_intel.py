@@ -699,7 +699,7 @@ TOOL = {
             "min_level": {"type": "STRING", "enum": ["orange", "red"]},
             "near_home_km": {"type": "NUMBER", "description": "Radius km from home"},
             "home": {"type": "STRING", "description": "lat,lon"},
-            "deliver": {"type": "STRING", "enum": ["voice", "notify", "both"]},
+            "deliver": {"type": "STRING", "enum": ["voice", "notify", "both", "phone", "all"]},
             "override_quiet_hours": {"type": "BOOLEAN"},
             "alert_id": {"type": "STRING", "description": "ID to remove"},
         },

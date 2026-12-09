@@ -42,7 +42,7 @@ ALERTED_RETENTION_SECS = 7 * 86400   # 7 days
 
 _VALID_KINDS = ("quake", "disaster")
 _VALID_LEVELS = ("orange", "red")
-_VALID_DELIVERS = ("voice", "notify", "both")
+_VALID_DELIVERS = ("voice", "notify", "both", "phone", "all")
 _LEVEL_RANK = {"green": 1, "orange": 2, "red": 3}
 
 
@@ -136,6 +136,8 @@ def format_rule_spanish(rule: dict[str, Any]) -> str:
         "voice": "por voz",
         "notify": "con notificación de Windows",
         "both": "por voz y notificación",
+        "phone": "al celular (ntfy)",
+        "all": "por voz, notificación de Windows y celular (ntfy)",
     }
     how = deliver_map.get(str(rule.get("deliver") or "both").lower(), "por voz y notificación")
     quiet = (
@@ -485,6 +487,107 @@ def format_toast_payload(
     )
 
 
+def _ascii_header(text: str) -> str:
+    """Make an HTTP header value strictly ASCII-safe for httpx/ntfy."""
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFKD", str(text or ""))
+    ascii_only = normalized.replace("·", "-").encode("ascii", "ignore").decode("ascii")
+    return " ".join(ascii_only.split())[:100] or "JARVIS"
+
+
+def format_ntfy_payload(
+    ev: dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """Build structured ntfy notification payload (G4.3 + G5-A, zero personal data).
+
+    Priority: quake >= 6.5 or GDACS red -> '5' (urgent); all others -> '4' (high).
+    """
+    title, message = format_toast_payload(ev, now=now)
+    ev_kind = str(ev.get("kind") or "").lower()
+    is_quake = ev_kind == "quake" or str(ev.get("id") or "").startswith("gdacs:EQ_")
+
+    if is_quake:
+        mag = _extract_structured_magnitude(ev)
+        urgent = mag is not None and mag >= 6.5
+        priority = "5" if urgent else "4"
+        tags = "rotating_light,earthquake" if urgent else "warning,earthquake"
+    else:
+        lvl = _extract_disaster_level(ev)
+        urgent = lvl == "red"
+        priority = "5" if urgent else "4"
+        tags = "rotating_light,warning" if urgent else "warning"
+
+    return {
+        "title": _ascii_header(title),
+        "message": message,
+        "priority": priority,
+        "tags": tags,
+    }
+
+
+def send_ntfy(
+    title: str,
+    message: str,
+    *,
+    priority: str = "4",
+    tags: str = "warning",
+    server: str | None = None,
+    topic: str | None = None,
+    token: str | None = None,
+    timeout: float = 5.0,
+    max_retries: int = 2,
+    backoff_base: float = 0.3,
+    client: Any = None,
+) -> bool:
+    """Send a push notification via ntfy HTTP POST (timeout 5s, 2 retries).
+
+    Never logs token values and never includes personal data.
+    """
+    import httpx
+
+    base = (server if server is not None else config_manager.get_ntfy_server()).strip().rstrip("/")
+    use_topic = (topic if topic is not None else config_manager.get_ntfy_topic(create=True)).strip()
+    if not base or not use_topic:
+        return False
+
+    use_token = (token if token is not None else config_manager.get_ntfy_token()).strip()
+    url = f"{base}/{use_topic}"
+    headers: dict[str, str] = {
+        "Title": _ascii_header(title),
+        "Priority": str(priority or "4"),
+        "Tags": _ascii_header(tags or "warning"),
+        "Content-Type": "text/plain; charset=utf-8",
+    }
+    if use_token:
+        headers["Authorization"] = f"Bearer {use_token}"
+
+    body_bytes = str(message or "").encode("utf-8")
+    owns_client = client is None
+    http = client or httpx.Client(timeout=float(timeout))
+    try:
+        for attempt in range(max(0, int(max_retries)) + 1):
+            try:
+                resp = http.post(url, content=body_bytes, headers=headers, timeout=float(timeout))
+                if 200 <= resp.status_code < 300:
+                    return True
+                if resp.status_code not in (429,) and not (500 <= resp.status_code < 600):
+                    return False
+            except Exception:
+                pass
+            if attempt < max_retries:
+                time.sleep(float(backoff_base) * (2**attempt))
+        return False
+    finally:
+        if owns_client:
+            try:
+                http.close()
+            except Exception:
+                pass
+
+
 class WorldAlertWatcher:
     """Background pure-Python watcher for standing world alerts."""
 
@@ -495,6 +598,7 @@ class WorldAlertWatcher:
         rules_fn: Callable[[], list[dict[str, Any]]] = config_manager.get_world_alerts,
         say_fn: Callable[[str], Any] | None = None,
         notify_fn: Callable[[str, str], Any] = send_toast,
+        phone_fn: Callable[..., Any] = send_ntfy,
         dedup_store: AlertDedupStore | None = None,
         routines_file: Path | str | None = None,
         quake_interval: float = QUAKE_POLL_INTERVAL_SECS,
@@ -506,6 +610,7 @@ class WorldAlertWatcher:
         self._rules_fn = rules_fn
         self._say_fn = say_fn
         self._notify_fn = notify_fn
+        self._phone_fn = phone_fn
         self.dedup = dedup_store or AlertDedupStore()
         self._routines_file = routines_file
         self._quake_interval = float(quake_interval)
@@ -613,24 +718,40 @@ class WorldAlertWatcher:
                 self.dedup.mark(ev_id, now_ts=now_ts)
                 continue
 
-            do_notify = any(str(r.get("deliver") or "both").lower() in ("notify", "both") for r in allowed)
-            do_voice = any(str(r.get("deliver") or "both").lower() in ("voice", "both") for r in allowed)
+            delivers = [str(r.get("deliver") or "both").lower() for r in allowed]
+            do_notify = any(d in ("notify", "both", "all") for d in delivers)
+            do_voice = any(d in ("voice", "both", "all") for d in delivers)
+            do_phone = any(d in ("phone", "all") for d in delivers)
 
             # Persist dedup BEFORE side effects so a crash never causes duplicate spam
             self.dedup.mark(ev_id, now_ts=now_ts)
 
             toast_sent = False
             voice_sent = False
+            phone_sent = False
             if do_notify and self._notify_fn is not None:
-                t_title, t_msg = format_toast_payload(ev)
+                t_title, t_msg = format_toast_payload(ev, now=now)
                 toast_sent = bool(self._notify_fn(t_title, t_msg))
             if do_voice and self._say_fn is not None:
-                sentence = format_alert_sentence(ev)
+                sentence = format_alert_sentence(ev, now=now)
                 try:
                     self._say_fn(sentence)
                     voice_sent = True
                 except Exception as exc:
                     print(f"[WorldAlerts] Voice delivery failed: {exc}")
+            if do_phone and self._phone_fn is not None:
+                ntfy_pl = format_ntfy_payload(ev, now=now)
+                try:
+                    phone_sent = bool(
+                        self._phone_fn(
+                            ntfy_pl["title"],
+                            ntfy_pl["message"],
+                            priority=ntfy_pl["priority"],
+                            tags=ntfy_pl["tags"],
+                        )
+                    )
+                except Exception as exc:
+                    print(f"[WorldAlerts] Phone (ntfy) delivery failed: {exc}")
 
             delivered.append(
                 {
@@ -639,6 +760,7 @@ class WorldAlertWatcher:
                     "rule_ids": [r.get("id") for r in allowed],
                     "toast": toast_sent,
                     "voice": voice_sent,
+                    "phone": phone_sent,
                 }
             )
         return delivered
