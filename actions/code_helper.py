@@ -46,6 +46,16 @@ def _clean_code(text: str) -> str:
     return text.strip()
 
 
+PROJECTS_DIR = Path.home() / "JarvisProjects"
+
+
+def _is_inside_projects_dir(path: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(PROJECTS_DIR.resolve())
+    except Exception:
+        return False
+
+
 def _resolve_save_path(output_path: str, language: str) -> Path:
     ext_map = {
         "python": ".py", "py": ".py",
@@ -57,10 +67,10 @@ def _resolve_save_path(output_path: str, language: str) -> Path:
         "sql": ".sql", "json": ".json", "rust": ".rs", "go": ".go",
     }
     if output_path:
-        p = Path(output_path)
-        return p if p.is_absolute() else DESKTOP / p
+        p = Path(output_path).expanduser()
+        return p if p.is_absolute() else PROJECTS_DIR / p
     ext = ext_map.get((language or "python").lower(), ".py")
-    return DESKTOP / f"jarvis_code{ext}"
+    return PROJECTS_DIR / f"jarvis_code{ext}"
 
 
 def _read_file(file_path: str) -> tuple[str, str]:
@@ -208,7 +218,7 @@ Fixed code:"""
     return _clean_code(response.text)
 
 
-def _run_file(path: Path, args: list, timeout: int) -> str:
+def _run_file(path: Path, args: list, timeout: int, *, allow_ps_bypass: bool = False) -> str:
     import os
     import shutil
 
@@ -222,12 +232,17 @@ def _run_file(path: Path, args: list, timeout: int) -> str:
                 bash_cmd = str(cand)
                 break
 
+    ps_interp = (
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+        if allow_ps_bypass
+        else ["powershell", "-NoProfile", "-File"]
+    )
     interpreters = {
         ".py":  [sys.executable],
         ".js":  ["node"],
         ".ts":  ["ts-node"],
         ".sh":  [bash_cmd or "bash"],
-        ".ps1": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
+        ".ps1": ps_interp,
         ".rb":  ["ruby"],
         ".php": ["php"],
     }
@@ -570,9 +585,37 @@ def code_helper(
         print(f"[Code] 🤖 Auto-detected: {action}")
 
     if action == "write":
+        target_p = _resolve_save_path(output_path, language)
+        if not _is_inside_projects_dir(target_p):
+            from core import confirm
+            return confirm.request(
+                key="code_helper.write_outside",
+                title="Escribir código fuera de JarvisProjects",
+                detail=(
+                    f"Escribirá código {language} en '{target_p.resolve()}', fuera de "
+                    f"{PROJECTS_DIR}. Creará o sobrescribirá ese archivo."
+                ),
+                run=lambda: _write_action(description, language, output_path, player),
+            )
         return _write_action(description, language, output_path, player)
 
     elif action == "edit":
+        if file_path and not _is_inside_projects_dir(Path(file_path).expanduser()):
+            from core import confirm
+            target_p = Path(file_path).expanduser().resolve()
+            return confirm.request(
+                key="code_helper.write_outside",
+                title="Editar archivo fuera de JarvisProjects",
+                detail=(
+                    f"Modificará el archivo '{target_p}', fuera de {PROJECTS_DIR}. "
+                    f"Sobrescribirá su contenido actual."
+                ),
+                run=lambda: _edit_action(
+                    file_path,
+                    description or p.get("instruction", ""),
+                    player,
+                ),
+            )
         return _edit_action(
             file_path,
             description or p.get("instruction", ""),

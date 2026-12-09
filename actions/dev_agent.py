@@ -250,11 +250,16 @@ Code for {file_path}:"""
         response = model.generate_content(prompt)
         code = _strip_fences(response.text)
 
-        full_path = project_dir / file_path
+        safe = _safe_rel(project_dir, file_path)
+        if safe is None:
+            raise ValueError(f"Unsafe file path outside project directory: {file_path!r}")
+        full_path = (project_dir / safe).resolve()
+        if not full_path.is_relative_to(project_dir.resolve()):
+            raise ValueError(f"Unsafe resolved path outside project directory: {file_path!r}")
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(code, encoding="utf-8")
 
-        print(f"[DevAgent] ✅ Written: {file_path} ({len(code)} chars)")
+        print(f"[DevAgent] ✅ Written: {safe} ({len(code)} chars)")
         return code
 
     except Exception as e:
@@ -262,35 +267,131 @@ Code for {file_path}:"""
             raise RateLimitError(str(e))
         raise
 
+
+def _project_venv_python(project_dir: Path) -> Path:
+    venv_dir = project_dir / ".venv"
+    if sys.platform == "win32":
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
+
+
+def _ensure_project_venv(project_dir: Path) -> Path:
+    """Create an isolated venv inside *project_dir* using `uv venv` (never JARVIS's .venv)."""
+    import shutil
+
+    venv_dir = project_dir / ".venv"
+    venv_py = _project_venv_python(project_dir)
+    if venv_py.exists():
+        return venv_py
+
+    project_dir.mkdir(parents=True, exist_ok=True)
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        res = subprocess.run(
+            [uv_bin, "venv", str(venv_dir)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120, cwd=str(project_dir),
+        )
+        if res.returncode == 0 and venv_py.exists():
+            return venv_py
+
+    res2 = subprocess.run(
+        [sys.executable, "-m", "venv", str(venv_dir)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=120, cwd=str(project_dir),
+    )
+    if res2.returncode != 0 or not venv_py.exists():
+        raise RuntimeError(f"Could not create project venv in {venv_dir}: {res2.stderr[:200]}")
+    return venv_py
+
+
+def _pip_install_in_project_venv(packages: list[str], project_dir: Path, timeout: int = 120) -> subprocess.CompletedProcess:
+    """Install *packages* strictly inside the project's own venv — NEVER JARVIS's .venv."""
+    import shutil
+
+    venv_py = _ensure_project_venv(project_dir)
+    if venv_py.resolve() == Path(sys.executable).resolve():
+        raise RuntimeError("Refused: project venv resolves to JARVIS's own interpreter.")
+
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        cmd = [uv_bin, "pip", "install", "--python", str(venv_py)] + list(packages)
+    else:
+        cmd = [str(venv_py), "-m", "pip", "install"] + list(packages)
+    return subprocess.run(
+        cmd,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, cwd=str(project_dir),
+    )
+
+
+def _validate_run_command(run_command: str, project_dir: Path) -> list[str]:
+    """Validate *run_command* against allowlist (python / node / npm run on project files)."""
+    import shlex
+
+    raw = (run_command or "").strip()
+    if not raw:
+        raise ValueError("Empty run command.")
+    parts = shlex.split(raw, posix=(sys.platform != "win32"))
+    parts = [p.strip('"').strip("'") for p in parts if p.strip('"').strip("'")]
+    if not parts:
+        raise ValueError("Empty run command.")
+
+    prog = parts[0].lower()
+    args = parts[1:]
+    proj_root = project_dir.resolve()
+
+    def _check_inside(rel_arg: str) -> str:
+        safe = _safe_rel(proj_root, rel_arg)
+        if safe is None:
+            raise ValueError(f"Blocked file argument outside project directory: {rel_arg!r}")
+        return safe
+
+    if prog in ("python", "python3", "py"):
+        if not args:
+            raise ValueError("Python run command requires a target script or module.")
+        if any(a in ("-c", "--command") for a in args):
+            raise ValueError("Inline python -c execution is not allowed.")
+        venv_py = _ensure_project_venv(project_dir)
+        if args[0] == "-m":
+            if len(args) < 2 or not re.match(r"^[a-zA-Z_][a-zA-Z0-9_.]*$", args[1]):
+                raise ValueError(f"Invalid python -m module name: {args[1:2]!r}")
+            return [str(venv_py)] + args
+        script = _check_inside(args[0])
+        return [str(venv_py), script] + args[1:]
+
+    if prog == "node":
+        if not args:
+            raise ValueError("Node run command requires a target script.")
+        if any(a in ("-e", "--eval", "-p", "--print") for a in args):
+            raise ValueError("Inline node -e/--eval execution is not allowed.")
+        script = _check_inside(args[0])
+        return ["node", script] + args[1:]
+
+    if prog == "npm":
+        if len(args) < 2 or args[0] != "run":
+            raise ValueError("Only 'npm run <script>' is allowed for npm.")
+        script_name = args[1]
+        if not re.match(r"^[a-zA-Z0-9:_-]+$", script_name):
+            raise ValueError(f"Invalid npm script name: {script_name!r}")
+        if not (proj_root / "package.json").is_file():
+            raise ValueError("package.json not found inside project directory.")
+        return ["npm", "run", script_name] + args[2:]
+
+    raise ValueError(
+        f"Blocked command '{parts[0]}': only python, node, or 'npm run' on project files are allowed."
+    )
+
+
 def _install_dependencies(dependencies: list[str], project_dir: Path) -> str:
     if not dependencies:
         return "No external dependencies."
 
-    to_install = []
-    for dep in dependencies:
-        pkg_name = re.split(r"[>=<!]", dep)[0].strip()
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "show", pkg_name],
-            capture_output=True, text=True
-        )
-        if result.returncode != 0:
-            to_install.append(dep)
-        else:
-            print(f"[DevAgent] ✓ Already installed: {pkg_name}")
-
-    if not to_install:
-        return f"All dependencies already installed: {', '.join(dependencies)}"
-
-    print(f"[DevAgent] 📦 Installing: {to_install}")
+    print(f"[DevAgent] 📦 Installing into project venv ({project_dir / '.venv'}): {dependencies}")
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install"] + to_install,
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=120, cwd=str(project_dir)
-        )
+        result = _pip_install_in_project_venv(list(dependencies), project_dir, timeout=120)
         if result.returncode == 0:
-            return f"Installed: {', '.join(to_install)}"
+            return f"Installed in project venv: {', '.join(dependencies)}"
         return f"Install warning (non-fatal): {result.stderr[:200]}"
     except subprocess.TimeoutExpired:
         return "Dependency install timed out (non-fatal)."
@@ -336,9 +437,7 @@ def _open_vscode(project_dir: Path) -> bool:
 def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
     print(f"[DevAgent] 🚀 Running: {run_command}")
     try:
-        parts = run_command.split()
-        if parts[0].lower() == "python":
-            parts[0] = sys.executable
+        parts = _validate_run_command(run_command, project_dir)
 
         result = subprocess.run(
             parts,
@@ -359,6 +458,8 @@ def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
 
         return "\n\n".join(combined_parts) if combined_parts else "Ran with no output."
 
+    except ValueError as e:
+        return f"Run blocked: {e}"
     except subprocess.TimeoutExpired:
         return f"Timed out after {timeout}s — long-running app (server/GUI) is likely working."
     except FileNotFoundError as e:
@@ -367,7 +468,7 @@ def _run_project(run_command: str, project_dir: Path, timeout: int = 30) -> str:
         return f"Run error: {e}"
 
 def _try_auto_install(error_output: str, project_dir: Path) -> bool:
-    """If there is a ModuleNotFoundError, tries to auto-install the missing package."""
+    """If there is a ModuleNotFoundError, tries to auto-install the missing package in the project venv."""
     pattern = re.compile(
         r"No module named ['\"]([a-zA-Z0-9_\-\.]+)['\"]", re.IGNORECASE
     )
@@ -376,14 +477,9 @@ def _try_auto_install(error_output: str, project_dir: Path) -> bool:
         return False
 
     pkg = match.group(1).replace("_", "-").split(".")[0]
-    print(f"[DevAgent] 🔧 Auto-installing missing package: {pkg}")
+    print(f"[DevAgent] 🔧 Auto-installing missing package into project venv: {pkg}")
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "pip", "install", pkg],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            timeout=60, cwd=str(project_dir)
-        )
+        result = _pip_install_in_project_venv([pkg], project_dir, timeout=60)
         return result.returncode == 0
     except Exception:
         return False

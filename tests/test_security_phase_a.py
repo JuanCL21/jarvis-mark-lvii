@@ -194,3 +194,89 @@ def test_a1_3_safe_extract_blocks_zip_slip_and_enforces_limits(tmp_path):
     assert (tmp_path / "out_good" / "sub" / "hello.txt").read_text(encoding="utf-8") == "clean content"
 
 
+# ── A1.4: dev_agent isolated venv + _safe_rel + allowlist & code_helper ──────
+
+def test_a1_4_dev_agent_write_file_blocks_path_traversal(tmp_path):
+    import actions.dev_agent as da
+
+    fake_model = MagicMock()
+    fake_model.generate_content.return_value = MagicMock(text="print('pwn')")
+    with patch.object(da, "_get_model", return_value=fake_model):
+        with pytest.raises(ValueError, match="Unsafe file path"):
+            da._write_file(
+                file_info={"path": "../../escape.py", "description": "bad"},
+                project_description="demo",
+                all_files=[],
+                language="python",
+                project_dir=tmp_path,
+                already_written={},
+            )
+    assert not (tmp_path.parent / "escape.py").exists()
+
+
+def test_a1_4_dev_agent_uses_isolated_project_venv_never_jarvis_venv(tmp_path):
+    import sys
+    from pathlib import Path
+    import actions.dev_agent as da
+
+    proj = tmp_path / "proj_iso"
+    proj.mkdir()
+    # Real isolated venv creation inside proj via `uv venv`
+    venv_py = da._ensure_project_venv(proj)
+    assert venv_py.exists()
+    assert venv_py.resolve().is_relative_to(proj.resolve())
+    assert venv_py.resolve() != Path(sys.executable).resolve()
+
+    # Verify _install_dependencies targets project venv, NEVER JARVIS sys.executable
+    called_cmds: list[list[str]] = []
+
+    def _fake_run(cmd, **kwargs):
+        called_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+    with patch.object(da.subprocess, "run", side_effect=_fake_run):
+        res = da._install_dependencies(["httpx"], proj)
+    assert "Installed in project venv" in res
+    assert len(called_cmds) == 1
+    cmd = called_cmds[0]
+    assert str(Path(sys.executable).resolve()) not in [str(Path(c).resolve()) if Path(c).exists() else c for c in cmd]
+    assert str(venv_py) in cmd
+
+
+def test_a1_4_dev_agent_run_project_allowlist(tmp_path):
+    import actions.dev_agent as da
+
+    proj = tmp_path / "proj_run"
+    proj.mkdir()
+    (proj / "app.py").write_text("print('isolated_ok')\n", encoding="utf-8")
+
+    # Disallowed commands blocked
+    for bad in ("powershell -c calc", "cmd /c dir", "python -c 'import os'", "python ../../evil.py", "npm install evil"):
+        res = da._run_project(bad, proj, timeout=5)
+        assert "Run blocked:" in res
+
+    # Allowed command runs inside project venv
+    res_ok = da._run_project("python app.py", proj, timeout=15)
+    assert "isolated_ok" in res_ok
+
+
+def test_a1_4_code_helper_no_ps_bypass_and_write_outside_requires_confirm(tmp_path):
+    from core import confirm
+    import actions.code_helper as ch
+
+    ps1 = tmp_path / "script.ps1"
+    ps1.write_text("Write-Output 'hi'\n", encoding="utf-8")
+    with patch.object(ch.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "hi", "")) as m_run:
+        ch._run_file(ps1, [], 10)
+    cmd = m_run.call_args.args[0]
+    assert "-ExecutionPolicy" not in cmd and "Bypass" not in cmd
+
+    # Writing outside ~/JarvisProjects requires confirmation (fails closed without UI)
+    confirm.bind(None, None, None)
+    outside = tmp_path / "outside.py"
+    res = ch.code_helper({"action": "write", "description": "hello", "output_path": str(outside)})
+    assert "status=ask" in res
+    assert not outside.exists()
+
+
+
