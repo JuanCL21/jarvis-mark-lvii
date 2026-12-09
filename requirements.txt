@@ -68,13 +68,15 @@ tzdata>=2024.1               # IANA timezones on Windows (world_intel local time
 # it work on the next launch, not send you back to pip. Every one of these is
 # imported inside a try/except at the point of use, so an uninstalled extra
 # disables exactly one plugin and never touches the rest of the app.
-google-api-python-client     # gmail_control, calendar_control — OAuth
-google-auth-oauthlib         # gmail_control, calendar_control — OAuth
-tinytuya                     # home_assistant — Tuya / Smart Life bulbs
-paho-mqtt                    # printer_control — MQTT printers
-openpyxl                     # excel_writer — spreadsheet output
 youtube-transcript-api       # youtube_video — transcript fetch for summaries
 pygetwindow                  # game_updater, chat_takeover — window geometry
+
+# ── Extras opcionales (instala solo si usas estos plugins) ────────────────────
+#   pip install google-api-python-client  # gmail_control, calendar_control — OAuth
+#   pip install google-auth-oauthlib      # gmail_control, calendar_control — OAuth
+#   pip install tinytuya                  # home_assistant — Tuya / Smart Life bulbs
+#   pip install paho-mqtt                 # printer_control — MQTT printers
+#   pip install openpyxl                  # excel_writer — spreadsheet output
 
 # ── Windows-only (pip skips these automatically on macOS / Linux) ─────────────
 comtypes;   sys_platform == "win32"
