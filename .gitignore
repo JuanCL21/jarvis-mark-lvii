@@ -18,7 +18,9 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 
 # ── Personal data the assistant accumulates about you ─────────────────────────
 memory/long_term.json
+memory/routines.json
 memory/pending_session.json
+memory/tasks/
 memory/backups/
 memory/world_cache/
 memory/MIGRATED.txt

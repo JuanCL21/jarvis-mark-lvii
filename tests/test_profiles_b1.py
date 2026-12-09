@@ -304,5 +304,44 @@ def test_b1_8_clean_restart_next_profile_consumption_pin_and_relaunch(tmp_path, 
         paths.set_active_profile(None)
 
 
+def test_b1_9_move_legacy_originals_to_profile_archive_with_sha256(tmp_path, monkeypatch):
+    """B1.9: moves legacy memory/ files to profiles/<id>/legacy/ with SHA256 verification and updates MIGRATED.txt."""
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path / "appdata"))
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "memory" / "tasks").mkdir(parents=True)
+    (fake_repo / "memory" / "backups").mkdir(parents=True)
+    (fake_repo / "memory" / "world_cache").mkdir(parents=True)
+
+    lt = fake_repo / "memory" / "long_term.json"
+    lt.write_text('{"identity":{"name":{"value":"Juan"}}}', encoding="utf-8")
+    rt = fake_repo / "memory" / "routines.json"
+    rt.write_text('{"routines":[]}', encoding="utf-8")
+    al = fake_repo / "memory" / "world_cache" / "alerted.json"
+    al.write_text('{"events":{}}', encoding="utf-8")
+    bk = fake_repo / "memory" / "backups" / "long_term_2026-12-08.json"
+    bk.write_text('{"b":1}', encoding="utf-8")
+    tk = fake_repo / "memory" / "tasks" / "t1.json"
+    tk.write_text('{"t":1}', encoding="utf-8")
+
+    h_lt, h_rt, h_al, h_bk, h_tk = _sha256(lt), _sha256(rt), _sha256(al), _sha256(bk), _sha256(tk)
+    res = profiles.move_legacy_to_profile_archive(repo_root=fake_repo, target_pid="juan")
+    assert len(res["moved"]) == 5
+
+    # Originals removed from repo memory/
+    assert not lt.exists() and not rt.exists() and not al.exists()
+    assert not (fake_repo / "memory" / "tasks").exists()
+    assert not (fake_repo / "memory" / "backups").exists()
+
+    # Archived in profiles/juan/legacy/ with identical SHA256
+    leg = paths.profile_dir("juan") / "legacy"
+    assert _sha256(leg / "long_term.json") == h_lt
+    assert _sha256(leg / "routines.json") == h_rt
+    assert _sha256(leg / "alerted.json") == h_al
+    assert _sha256(leg / "backups" / "long_term_2026-12-08.json") == h_bk
+    assert _sha256(leg / "tasks" / "t1.json") == h_tk
+    assert "legacy" in (fake_repo / "memory" / "MIGRATED.txt").read_text(encoding="utf-8")
+
+
+
 
 

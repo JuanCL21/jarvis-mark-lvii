@@ -514,6 +514,77 @@ def migrate_legacy_data(
     }
 
 
+def move_legacy_to_profile_archive(
+    *,
+    repo_root: Path | None = None,
+    target_pid: str = "juan",
+) -> dict[str, Any]:
+    """Move legacy personal files out of repo `memory/` into `%APPDATA%\\Jarvis\\profiles\\<pid>\\legacy\\` (B1.9).
+
+    Verifies SHA256 before and after every move, removes empty legacy subdirectories,
+    and updates `memory/MIGRATED.txt` with the archive path.
+    """
+    root = Path(repo_root) if repo_root is not None else paths.repo_root()
+    mem_dir = root / "memory"
+    clean_pid = paths.sanitize_profile_id(target_pid)
+    legacy_dir = paths.profile_dir(clean_pid) / "legacy"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+
+    moved: list[dict[str, str]] = []
+
+    def _move_verified(src: Path, dst: Path) -> None:
+        h_before = _sha256_file(src)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        h_after = _sha256_file(dst)
+        if h_before != h_after:
+            raise RuntimeError(f"SHA256 mismatch moving {src} -> {dst}")
+        src.unlink()
+        moved.append({"src": str(src), "dst": str(dst), "sha256": h_after})
+
+    single_files = [
+        (mem_dir / "long_term.json", legacy_dir / "long_term.json"),
+        (mem_dir / "routines.json", legacy_dir / "routines.json"),
+        (mem_dir / "world_cache" / "alerted.json", legacy_dir / "alerted.json"),
+    ]
+    for src, dst in single_files:
+        if src.is_file():
+            _move_verified(src, dst)
+
+    for subname in ("tasks", "backups"):
+        sdir = mem_dir / subname
+        if sdir.is_dir():
+            for item in sorted(sdir.rglob("*")):
+                if item.is_file():
+                    rel = item.relative_to(sdir)
+                    _move_verified(item, legacy_dir / subname / rel)
+            shutil.rmtree(sdir, ignore_errors=True)
+
+    # Update MIGRATED.txt with legacy archive path
+    if mem_dir.is_dir():
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        marker = mem_dir / "MIGRATED.txt"
+        marker.write_text(
+            "\n".join(
+                [
+                    f"Migrated at: {ts}",
+                    f"Target profile: {clean_pid}",
+                    f"Active profile dir: {paths.profile_dir(clean_pid)}",
+                    f"Legacy originals archived at: {legacy_dir}",
+                    f"Files moved & verified (SHA256): {len(moved)}",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    return {
+        "profile_id": clean_pid,
+        "legacy_dir": str(legacy_dir),
+        "moved": moved,
+    }
+
+
 # ── Editable Identity: SOUL.md / USER.md (B1.3) ─────────────────────────────
 
 SOUL_MAX_CHARS = 2500
