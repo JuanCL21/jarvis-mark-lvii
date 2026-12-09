@@ -125,3 +125,44 @@ def test_a2_3_code_helper_args_accepts_str_and_list(tmp_path):
     assert "Juan Perez" in out_str
     assert r"C:\\Users\\Juan\\doc.txt" in out_str or r"C:\Users\Juan\doc.txt" in out_str
     assert '"--count", "3"' in out_list
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  A2.4 — youtube_video: no Tkinter, HUD Qt signal, respects url, default CO
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_a2_4_youtube_video_no_tkinter_respects_url_hud_signal_and_co_default(monkeypatch):
+    import actions.youtube_video as yt
+
+    src = Path(yt.__file__).read_text(encoding="utf-8")
+    assert "tkinter" not in src.lower()
+    assert not hasattr(yt, "_ask_for_url")
+
+    shown: list[tuple[str, str]] = []
+    player = types.SimpleNamespace(
+        write_log=lambda _m: None,
+        show_content=lambda title, text: shown.append((title, text)),
+    )
+
+    monkeypatch.setattr(yt, "_TRANSCRIPT_OK", True)
+
+    # Missing URL asks cleanly instead of opening Tkinter
+    res_missing = yt.youtube_video({"action": "summarize"}, player=player)
+    assert "status=ask" in res_missing
+
+    # Provided URL is respected and summary is shown in HUD content panel
+    with patch.object(yt, "_get_transcript", return_value="Hello transcript text") as m_tr, \
+         patch.object(yt, "_summarize_with_gemini", return_value="Resumen conciso del video"):
+        res_ok = yt.youtube_video(
+            {"action": "summarize", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+            player=player,
+        )
+    m_tr.assert_called_once_with("dQw4w9WgXcQ")
+    assert "Resumen conciso del video" in res_ok
+    assert shown == [("YOUTUBE — resumen", "Resumen conciso del video")]
+
+    # Trending defaults to region="CO"
+    with patch.object(yt, "_scrape_trending", return_value=[{"rank": 1, "title": "V1", "channel": "C1"}]) as m_trend:
+        res_tr = yt.youtube_video({"action": "trending"}, player=player)
+    m_trend.assert_called_once_with(region="CO", max_results=8)
+    assert "CO" in res_tr

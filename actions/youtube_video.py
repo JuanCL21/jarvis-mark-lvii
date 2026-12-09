@@ -116,21 +116,17 @@ def _is_valid_youtube_url(url: str) -> bool:
     return bool(re.search(r"(youtube\.com|youtu\.be)", url or ""))
 
 
-def _ask_for_url(prompt_text: str = "YouTube video URL:") -> str | None:
+def _show_in_hud(player, title: str, text: str) -> None:
+    """Display content in the HUD content panel via its thread-safe Qt signal."""
+    if not player:
+        return
     try:
-        import tkinter as tk
-        from tkinter import simpledialog
-
-        root = tk._default_root
-        if root is None:
-            root = tk.Tk()
-            root.withdraw()
-
-        url = simpledialog.askstring("J.A.R.V.I.S", prompt_text, parent=root)
-        return url.strip() if url else None
-    except Exception as e:
-        print(f"[YouTube] ⚠️ URL dialog failed: {e}")
-        return None
+        if hasattr(player, "show_content"):
+            player.show_content(title, text)
+        elif hasattr(player, "_content_sig"):
+            player._content_sig.emit(title[:48], text[:4000])
+    except Exception as exc:
+        print(f"[YouTube] ⚠️ Could not show summary in HUD: {exc}")
 
 
 def _get_transcript(video_id: str) -> str | None:
@@ -255,7 +251,7 @@ def _scrape_video_info(video_id: str) -> dict:
         return {}
 
 
-def _scrape_trending(region: str = "TR", max_results: int = 8) -> list[dict]:
+def _scrape_trending(region: str = "CO", max_results: int = 8) -> list[dict]:
     if not _REQUESTS_OK:
         return []
     url = f"https://www.youtube.com/feed/trending?gl={region.upper()}"
@@ -309,12 +305,17 @@ def _handle_play(parameters: dict, player) -> str:
 
 
 def _handle_summarize(parameters: dict, player, speak) -> str:
+    from core import outcome
+
     if not _TRANSCRIPT_OK:
         return "youtube-transcript-api is not installed. Run: pip install youtube-transcript-api"
 
-    url = _ask_for_url("Please paste the YouTube video URL:")
+    url = (parameters.get("url") or "").strip()
     if not url:
-        return "No URL provided, sir. Summary cancelled."
+        return outcome.ask(
+            "youtube_video",
+            "No se proporcionó la URL del video de YouTube. ¿Qué enlace deseas resumir?",
+        )
     if not _is_valid_youtube_url(url):
         return "That doesn't appear to be a valid YouTube URL, sir."
 
@@ -339,23 +340,28 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
     except Exception as e:
         return f"Summary generation failed, sir: {e}"
 
+    _show_in_hud(player, "YOUTUBE — resumen", summary)
+
     if speak:
         speak(summary)
 
     if parameters.get("save", False):
         saved_path = _save_summary(summary, url)
-        from core import outcome
         return outcome.untrusted("youtube", f"Summary complete and saved to Desktop: {saved_path}\n\n{summary}")
 
-    from core import outcome
     return outcome.untrusted("youtube", summary)
 
 
 def _handle_get_info(parameters: dict, player, speak) -> str:
-    url = parameters.get("url", "").strip()
+    from core import outcome
+
+    url = (parameters.get("url") or "").strip()
     if not url:
-        url = _ask_for_url("Please paste the YouTube video URL:")
-    if not url or not _is_valid_youtube_url(url):
+        return outcome.ask(
+            "youtube_video",
+            "No se proporcionó la URL del video de YouTube. ¿De qué enlace deseas ver la información?",
+        )
+    if not _is_valid_youtube_url(url):
         return "Please provide a valid YouTube URL, sir."
 
     video_id = _extract_video_id(url)
@@ -384,7 +390,7 @@ def _handle_get_info(parameters: dict, player, speak) -> str:
 
 
 def _handle_trending(parameters: dict, player, speak) -> str:
-    region = parameters.get("region", "TR").upper()
+    region = (parameters.get("region") or "CO").upper()
 
     if player:
         player.write_log(f"[YouTube] Trending: {region}")
@@ -466,11 +472,11 @@ TOOL = {
             },
             "region": {
                 "type": "STRING",
-                "description": "Country code for trending e.g. TR, US"
+                "description": "Country code for trending e.g. CO, US (default: CO)"
             },
             "url": {
                 "type": "STRING",
-                "description": "Video URL for get_info action"
+                "description": "Video URL for summarize or get_info action"
             }
         },
         "required": []
