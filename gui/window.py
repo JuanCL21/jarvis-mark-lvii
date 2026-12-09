@@ -2382,7 +2382,7 @@ class MainWindow(QMainWindow):
         self._log.append_log(f"SYS: Remote key generated — manual: {manual or url}")
 
     def _open_phone_alerts(self):
-        self._close_drawer()
+        self._close_setup()
         from memory import config_manager
 
         server = config_manager.get_ntfy_server()
@@ -2406,7 +2406,7 @@ class MainWindow(QMainWindow):
         )
 
     def _open_identity_editor(self):
-        self._close_drawer()
+        self._close_setup()
         from core.profiles import load_profile
         from gui.overlays import IdentityEditorOverlay
 
@@ -2421,7 +2421,7 @@ class MainWindow(QMainWindow):
         ov.show()
 
     def _open_add_person(self):
-        self._close_drawer()
+        self._close_setup()
         from core.profiles import load_profile
         from gui.overlays import AddPersonOverlay
 
