@@ -344,9 +344,11 @@ def _handle_summarize(parameters: dict, player, speak) -> str:
 
     if parameters.get("save", False):
         saved_path = _save_summary(summary, url)
-        return f"Summary complete and saved to Desktop: {saved_path}"
+        from core import outcome
+        return outcome.untrusted("youtube", f"Summary complete and saved to Desktop: {saved_path}\n\n{summary}")
 
-    return summary
+    from core import outcome
+    return outcome.untrusted("youtube", summary)
 
 
 def _handle_get_info(parameters: dict, player, speak) -> str:
@@ -377,7 +379,8 @@ def _handle_get_info(parameters: dict, player, speak) -> str:
     if speak:
         speak(f"Here's the video info, sir. {result.replace(chr(10), '. ')}")
 
-    return result
+    from core import outcome
+    return outcome.untrusted("youtube", result)
 
 
 def _handle_trending(parameters: dict, player, speak) -> str:
@@ -401,7 +404,8 @@ def _handle_trending(parameters: dict, player, speak) -> str:
         )
         speak(spoken)
 
-    return result
+    from core import outcome
+    return outcome.untrusted("youtube", result)
 
 _ACTION_MAP = {
     "play":      _handle_play,

@@ -339,7 +339,10 @@ def flight_finder(parameters: dict, player=None, speak=None) -> str:
         if speak:
             speak("Analysing the results now, sir.")
 
-        flights = _parse_flights_with_gemini(raw_text, origin, destination, date)
+        from core import outcome
+        flights = _parse_flights_with_gemini(
+            outcome.untrusted("web:flights", raw_text), origin, destination, date
+        )
         spoken  = _format_spoken(flights, origin, destination, date)
 
         if speak:
@@ -352,7 +355,7 @@ def flight_finder(parameters: dict, player=None, speak=None) -> str:
             saved_path = _save_to_desktop(report, origin, destination)
             result    += f" Results saved to Desktop: {saved_path}"
 
-        return result
+        return outcome.untrusted("web:flights", result)
 
     except Exception as e:
         print(f"[FlightFinder] ❌ {e}")

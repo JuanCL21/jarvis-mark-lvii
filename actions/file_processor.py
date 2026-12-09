@@ -1037,7 +1037,10 @@ def file_processor(parameters: dict, player=None, speak=None) -> str:
             model   = _gemini_client()
             prompt  = f"File: {path.name}\nContent preview:\n{content}\n\nTask: {action or instruction or 'Describe what this file contains and what can be done with it.'}"
             response = model.generate_content(prompt)
-            return response.text.strip()
+            return outcome.untrusted(
+                f"file:{path.suffix.lstrip('.') or 'unknown'}",
+                response.text.strip(),
+            )
         except Exception as e:
             return f"Unknown file type ({path.suffix}). Could not process: {e}"
 

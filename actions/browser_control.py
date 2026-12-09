@@ -935,8 +935,9 @@ class _BrowserSession:
     async def get_text(self) -> str:
         page = await self._get_page()
         try:
+            from core import outcome
             text = await page.inner_text("body")
-            return text[:4_000]
+            return outcome.untrusted("web", text[:4_000])
         except Exception as e:
             return f"Could not get page text: {e}"
 

@@ -407,7 +407,8 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         content = target.read_text(encoding="utf-8", errors="ignore")
         if len(content) > max_chars:
             content = content[:max_chars] + f"\n\n[Truncated — {len(content)} total chars]"
-        return content
+        from core import outcome
+        return outcome.untrusted(f"file:{target.suffix.lstrip('.') or 'text'}", content)
 
     except Exception as e:
         return f"Could not read file: {e}"
