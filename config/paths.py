@@ -161,3 +161,8 @@ def logs_dir(pid: str | None = None) -> Path:
 
 def alerted_path(pid: str | None = None) -> Path:
     return profile_dir(pid) / "alerted.json"
+
+
+def meet_browser_profile_dir(pid: str | None = None) -> Path:
+    """Per-profile persistent Chrome user-data dir for Google Meet (no raw passwords)."""
+    return profile_dir(pid) / "meet_browser_profile"
