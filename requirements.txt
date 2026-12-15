@@ -109,6 +109,7 @@ nvidia-ml-py                 # system_monitor + the HUD's GPU meter (NVIDIA; pro
 #   pip install pydub        # file_processor: audio metadata and conversion
 #                            #   (also needs ffmpeg on PATH for most formats)
 #   pip install mediapipe    # pushup_counter: elbow-angle rep detection
+#   pip install "py-cord[voice]" davey>=0.1.6 soxr  # voice_comms: Discord DAVE E2EE & Meet resampling
 
 # ── Optional: running the assistant on your own models ───────────────────────
 # ⚙ → ENGINE & PROVIDERS lets you replace Gemini Live with your own speech

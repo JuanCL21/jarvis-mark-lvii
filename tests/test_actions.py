@@ -34,6 +34,7 @@ EXPECTED_ACTIONS = {
     "routines",
     "send_message",
     "video_player",
+    "voice_comms",
     "weather_report",
     "web_search",
     "world_intel",
@@ -49,7 +50,7 @@ def registry():
 def test_discover_all_20_actions(registry):
     names = set(registry._actions.keys())
     assert names == EXPECTED_ACTIONS
-    assert len(names) == 20
+    assert len(names) == 21
     for name in EXPECTED_ACTIONS:
         rec = registry._actions[name]
         assert callable(rec.handler)
@@ -257,6 +258,19 @@ def test_action_web_search_empty_or_mocked(registry):
 def test_action_youtube_video_empty_query_safe(registry):
     res = registry.run("youtube_video", {"action": "search", "query": ""}, {})
     assert isinstance(res, str) and len(res) > 0
+
+
+# 21. voice_comms (mocked status + confirm gate)
+def test_action_voice_comms_status_and_confirm_gate(registry):
+    res = registry.run("voice_comms", {"action": "status"}, {})
+    assert "status=done" in res and "action=voice_comms" in res
+    confirm.bind(None, None, None)
+    gated = registry.run(
+        "voice_comms",
+        {"action": "meet_join", "target": "https://meet.google.com/abc-defg-hij"},
+        {},
+    )
+    assert "status=ask" in gated
 
 
 # Bonus: screen_processor 3-tier Windows fallback chain
