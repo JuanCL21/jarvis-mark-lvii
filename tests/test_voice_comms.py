@@ -199,3 +199,51 @@ async def test_meet_adapter_url_validation_and_lifecycle_mocked(tmp_path) -> Non
         assert left["active"] is False
         fake_context.close.assert_awaited_once()
         fake_pw.stop.assert_awaited_once()
+
+
+def test_voice_bridge_dedicated_loop_and_idempotent_mic_mute() -> None:
+    import threading
+    from core.voice_bridge import VoiceBridgeService
+
+    class FakePlayer:
+        def __init__(self, muted: bool = False) -> None:
+            self.muted = muted
+            self.changes: list[bool] = []
+
+        def __setattr__(self, name: str, value: object) -> None:
+            if name == "muted" and hasattr(self, "changes"):
+                self.changes.append(bool(value))
+            super().__setattr__(name, value)
+
+    svc = VoiceBridgeService()
+    try:
+        # Verify execution runs on a dedicated daemon thread, not caller thread
+        caller_tid = threading.get_ident()
+
+        async def _get_tid() -> int:
+            return threading.get_ident()
+
+        bridge_tid = svc.call(_get_tid())
+        assert bridge_tid != caller_tid
+
+        # Case 1: mic was ACTIVE -> bridge mutes once, second pause is idempotent, restore unmutes once
+        p_active = FakePlayer(muted=False)
+        assert svc.pause_local_mic(p_active) is True
+        assert p_active.muted is True
+        assert svc.pause_local_mic(p_active) is False  # idempotent
+        assert p_active.changes == [True]
+        assert svc.restore_local_mic(p_active) is True
+        assert p_active.muted is False
+        assert svc.restore_local_mic(p_active) is False  # idempotent
+        assert p_active.changes == [True, False]
+
+        # Case 2: mic was ALREADY MUTED by user -> bridge does NOT touch or unmute it
+        p_muted = FakePlayer(muted=True)
+        assert svc.pause_local_mic(p_muted) is False
+        assert p_muted.muted is True
+        assert svc.restore_local_mic(p_muted) is False
+        assert p_muted.muted is True
+        assert p_muted.changes == []
+    finally:
+        svc.shutdown()
+        assert svc._thread is None
