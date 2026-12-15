@@ -75,3 +75,67 @@ def test_virtual_audio_device_detection_and_echo_guard() -> None:
         ok, msg = audio_router.play_to_virtual_mic(np.zeros(2400, dtype=np.float32), src_sr=24000)
         assert ok is False
         assert "VB-Cable" in msg
+
+
+async def test_discord_adapter_degrades_cleanly_without_deps_or_token(monkeypatch) -> None:
+    import pytest
+    from core.voice_bridge import discord_bot
+
+    monkeypatch.delenv("DISCORD_BOT_TOKEN", raising=False)
+    adapter = discord_bot.DiscordVoiceAdapter()
+
+    with patch.object(discord_bot, "_try_import_discord", return_value=None):
+        with pytest.raises(RuntimeError, match="py-cord"):
+            await adapter.join(123456)
+
+    with patch.object(discord_bot, "_try_import_discord", return_value=MagicMock()), \
+         patch.object(discord_bot, "_get_discord_bot_token", return_value=None):
+        with pytest.raises(RuntimeError, match="DISCORD_BOT_TOKEN"):
+            await adapter.join(123456)
+
+
+async def test_discord_adapter_join_play_speak_leave_mocked() -> None:
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import discord_bot
+
+    fake_discord = MagicMock()
+    fake_vc = MagicMock()
+    fake_vc.is_connected.return_value = True
+    fake_vc.is_playing.return_value = False
+    fake_vc.is_dave_connection.return_value = True
+    fake_vc.disconnect = AsyncMock()
+    fake_vc.channel = MagicMock(id=999, name="General")
+
+    fake_channel = MagicMock(id=999, name="General")
+    fake_channel.connect = AsyncMock(return_value=fake_vc)
+
+    adapter = discord_bot.DiscordVoiceAdapter()
+    adapter._client = MagicMock()
+    adapter._client.get_channel.return_value = fake_channel
+    adapter._client.close = AsyncMock()
+    adapter._ready_event = MagicMock()
+    adapter._ready_event.is_set.return_value = True
+
+    with patch.object(discord_bot, "_try_import_discord", return_value=fake_discord), \
+         patch.object(discord_bot, "_resolve_yt_dlp_stream", return_value=("Lofi Track", "https://audio.example/1")), \
+         patch("shutil.which", return_value="C:/ffmpeg/bin/ffmpeg.exe"):
+        joined = await adapter.join(999)
+        assert joined["connected"] is True
+        assert joined["dave_e2ee"] is True
+
+        played = await adapter.play("lofi hip hop")
+        assert played["title"] == "Lofi Track"
+        assert played["started_now"] is True
+        assert fake_vc.play.call_count == 1
+
+        spoken = await adapter.speak_pcm(b"\x00\x00" * 480)
+        assert spoken["spoken"] is True
+        assert fake_vc.play.call_count == 2
+
+        st = adapter.status()
+        assert st["connected"] is True
+        assert st["dave_e2ee"] is True
+
+        left = await adapter.leave()
+        assert left["connected"] is False
+        fake_vc.disconnect.assert_awaited_once()
