@@ -139,3 +139,63 @@ async def test_discord_adapter_join_play_speak_leave_mocked() -> None:
         left = await adapter.leave()
         assert left["connected"] is False
         fake_vc.disconnect.assert_awaited_once()
+
+
+async def test_meet_adapter_url_validation_and_lifecycle_mocked(tmp_path) -> None:
+    import pytest
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import meet_client
+
+    with pytest.raises(ValueError, match="meet.google.com"):
+        meet_client.validate_meet_url("https://evil.example.com/abc-defg-hij")
+
+    assert (
+        meet_client.validate_meet_url("meet.google.com/abc-defg-hij")
+        == "https://meet.google.com/abc-defg-hij"
+    )
+
+    fake_locator = MagicMock()
+    fake_locator.count = AsyncMock(return_value=1)
+    fake_locator.click = AsyncMock()
+    fake_locator.first = fake_locator
+
+    fake_page = MagicMock()
+    fake_page.goto = AsyncMock()
+    fake_page.locator.return_value = fake_locator
+
+    fake_context = MagicMock()
+    fake_context.pages = [fake_page]
+    fake_context.close = AsyncMock()
+
+    fake_pw = MagicMock()
+    fake_pw.chromium.launch_persistent_context = AsyncMock(return_value=fake_context)
+    fake_pw.stop = AsyncMock()
+
+    fake_pw_cm = MagicMock()
+    fake_pw_cm.start = AsyncMock(return_value=fake_pw)
+
+    adapter = meet_client.GoogleMeetAdapter(profile_dir=tmp_path / "meet_prof")
+    with patch.object(meet_client, "_try_import_async_playwright", return_value=lambda: fake_pw_cm):
+        res = await adapter.join(
+            "https://meet.google.com/abc-defg-hij",
+            headless=True,
+            start_muted=True,
+            enable_captions=False,
+        )
+        assert res["active"] is True
+        assert res["joined_clicked"] is True
+        assert (tmp_path / "meet_prof").is_dir()
+
+        # Deduplication of captions
+        assert adapter._record_caption("Alice: Hello world") is True
+        assert adapter._record_caption("Alice:  Hello   world ") is False
+        assert adapter._record_caption("Bob: Hi there") is True
+        assert adapter.read_captions(limit=5) == ["Alice: Hello world", "Bob: Hi there"]
+
+        st_unmute = await adapter.set_muted(False)
+        assert st_unmute["muted"] is False
+
+        left = await adapter.leave()
+        assert left["active"] is False
+        fake_context.close.assert_awaited_once()
+        fake_pw.stop.assert_awaited_once()
