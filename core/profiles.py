@@ -388,6 +388,8 @@ def relaunch_jarvis(
         }
     else:
         cmd = [sys.executable, str(root / "main.py")]
+        if "--headless" in sys.argv:
+            cmd.append("--headless")
         kwargs = {"cwd": str(root), "start_new_session": True}
 
     runner = spawn_fn or subprocess.Popen

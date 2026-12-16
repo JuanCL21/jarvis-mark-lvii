@@ -66,7 +66,7 @@ import sounddevice as sd
 import numpy as np
 from google import genai
 from google.genai import types
-from ui import JarvisUI
+from ui import HeadlessUI, JarvisUI, is_headless_requested
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
@@ -2935,8 +2935,8 @@ class JarvisLive:
         # trim is invisible without a way to say so. Both are bound once here
         # rather than passed down through every action signature.
         confirm_gate.bind(
-            show = self.ui.show_confirm,
-            hide = self.ui.hide_confirm,
+            show = None if getattr(self.ui, "headless", False) else self.ui.show_confirm,
+            hide = None if getattr(self.ui, "headless", False) else self.ui.hide_confirm,
             log  = self.ui.write_log,
         )
         set_trim_notifier(self.ui.write_log)
@@ -3244,9 +3244,12 @@ class JarvisLive:
                     self.ui.write_log("ERR: API key invalid — please re-enter your key.")
                     self.ui.set_state("SLEEPING")
                     self.ui.prompt_reconfig()
-                    while not self.ui._win._ready:
-                        await asyncio.sleep(1)
-                    _log_info("[JARVIS] New API key saved — reconnecting...")
+                    if getattr(self.ui, "headless", False):
+                        await asyncio.sleep(30)
+                    else:
+                        while not self.ui._win._ready:
+                            await asyncio.sleep(1)
+                        _log_info("[JARVIS] New API key saved — reconnecting...")
                     self._conn_backoff = 3
                     continue
 
@@ -3306,8 +3309,9 @@ def _exit_process(code: int = 0) -> None:
 
 
 def main():
-    from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
-    from ui import _apply_ui_scale
+    import getpass
+    import os
+
     from core.single_instance import SingleInstanceGuard
     from core.profiles import (
         migrate_legacy_data,
@@ -3319,6 +3323,57 @@ def main():
         migrate_legacy_data()
     except Exception:
         pass
+
+    headless = is_headless_requested()
+
+    if headless:
+        def _ask_pin_headless(prof: dict) -> str:
+            env_pin = os.environ.get("JARVIS_PROFILE_PIN", "").strip()
+            if env_pin:
+                return env_pin
+            if sys.stdin is not None and sys.stdin.isatty():
+                name = str(prof.get("display_name") or prof.get("id") or "perfil")
+                try:
+                    return getpass.getpass(f"J.A.R.V.I.S — PIN para {name}: ")
+                except Exception:
+                    return ""
+            return ""
+
+        ok_prof, _pid, prof_err = resolve_startup_profile(pin_provider=_ask_pin_headless)
+        if not ok_prof:
+            sys.stderr.write(f"[JARVIS] {prof_err or 'Acceso denegado.'}\n")
+            sys.exit(1)
+
+        _setup_logging()
+        from core.crash_guard import install_exception_hooks, set_ui_notifier
+
+        install_exception_hooks()
+
+        guard = SingleInstanceGuard()
+        if not guard.acquire():
+            _log_info("[JARVIS] Already running (headless lock held) — exiting.")
+            sys.exit(0)
+
+        ui = HeadlessUI()
+        set_ui_notifier(ui.write_log)
+        _log_info("[JARVIS] Starting in --headless mode (no PyQt6 / QApplication).")
+        ui.wait_for_api_key()
+        jarvis = JarvisLive(ui)
+        try:
+            asyncio.run(jarvis.run())
+        except KeyboardInterrupt:
+            _log_info("\n🔴 Shutting down (headless)...")
+        finally:
+            try:
+                jarvis.finish()
+            except Exception as e:
+                _log_info(f"[JARVIS] finish: {e!r}")
+            guard.release()
+        _exit_process(0)
+        return
+
+    from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
+    from ui import _apply_ui_scale
 
     _apply_ui_scale()
     _app = QApplication.instance() or QApplication(sys.argv)
