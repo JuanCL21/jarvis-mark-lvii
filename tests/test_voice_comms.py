@@ -443,3 +443,90 @@ async def test_identity_browser_manager_shares_context_across_tabs(tmp_path) -> 
         fake_context.close.assert_awaited_once()
         fake_pw.stop.assert_awaited_once()
         assert mgr.active is False
+
+
+async def test_discord_web_url_validation_auth_and_lifecycle(tmp_path) -> None:
+    import pytest
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import discord_web, human_driver
+
+    assert (
+        discord_web.validate_discord_url("discord.com/channels/111/222")
+        == "https://discord.com/channels/111/222"
+    )
+    assert (
+        discord_web.validate_discord_url("https://discord.com/channels/@me/333")
+        == "https://discord.com/channels/@me/333"
+    )
+    assert (
+        discord_web.validate_discord_url("https://discord.gg/abcXYZ12")
+        == "https://discord.gg/abcXYZ12"
+    )
+    with pytest.raises(ValueError, match="discord.com"):
+        discord_web.validate_discord_url("https://evil.example.com/channels/1/2")
+
+    # Auth challenge pauses cleanly without activating call
+    login_page = MagicMock(url="https://discord.com/login")
+    login_page.goto = AsyncMock()
+    login_page.close = AsyncMock()
+    login_page.is_closed.return_value = False
+
+    mgr = human_driver.IdentityBrowserManager(profile_dir=tmp_path / "id_prof")
+    adapter = discord_web.DiscordWebAdapter(browser_manager=mgr)
+    with patch.object(mgr, "open_tab", new=AsyncMock(return_value=login_page)), \
+         patch.object(human_driver.asyncio, "sleep", new=AsyncMock()):
+        res_auth = await adapter.join_channel("https://discord.com/channels/111/222", headless=True)
+        assert res_auth["active"] is False
+        assert "Discord login" in res_auth["auth_challenge"]
+        assert adapter.call_active is False
+
+    # Normal join -> speak -> toggle_mute -> leave lifecycle
+    fake_loc = MagicMock()
+    fake_loc.count = AsyncMock(return_value=1)
+    fake_loc.click = AsyncMock()
+    fake_loc.bounding_box = AsyncMock(return_value=None)
+    fake_loc.first = fake_loc
+
+    ok_page = MagicMock(url="https://discord.com/channels/111/222")
+    ok_page.goto = AsyncMock()
+    ok_page.close = AsyncMock()
+    ok_page.is_closed.return_value = False
+    ok_page.locator.return_value = fake_loc
+
+    with patch.object(mgr, "open_tab", new=AsyncMock(return_value=ok_page)), \
+         patch.object(mgr, "close_tab", new=AsyncMock()) as mock_close_tab, \
+         patch.object(human_driver, "detect_auth_challenge", new=AsyncMock(return_value=None)), \
+         patch.object(human_driver.asyncio, "sleep", new=AsyncMock()), \
+         patch.object(audio_router, "play_to_virtual_mic", return_value=(True, "Routed 0.1s")) as mock_play:
+        joined = await adapter.join_channel("https://discord.com/channels/111/222", headless=True)
+        assert joined["active"] is True
+        assert joined["call_active"] is True
+        assert joined["joined_clicked"] is True
+        assert adapter.call_active is True
+
+        # Speak via raw PCM
+        spoken_pcm = await adapter.speak(np.zeros(2400, dtype=np.float32), src_sr=24000)
+        assert spoken_pcm["spoken"] is True
+        mock_play.assert_called_once()
+
+        # Speak via text with custom synthesizer
+        spoken_txt = await adapter.speak(
+            "Hola equipo",
+            synthesizer=lambda _t: (np.zeros(2400, dtype=np.float32), 24000),
+        )
+        assert spoken_txt["spoken"] is True
+
+        # Toggle mute
+        m1 = await adapter.toggle_mute()
+        assert m1["muted"] is True
+        m2 = await adapter.toggle_mute()
+        assert m2["muted"] is False
+
+        st = adapter.status()
+        assert st["call_active"] is True
+        assert st["url"] == "https://discord.com/channels/111/222"
+
+        left = await adapter.leave_channel()
+        assert left["active"] is False
+        assert adapter.call_active is False
+        mock_close_tab.assert_awaited_once_with("discord")
