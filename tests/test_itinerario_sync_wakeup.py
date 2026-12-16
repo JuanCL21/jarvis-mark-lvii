@@ -280,3 +280,54 @@ def test_wakeup_progressive_volume_ramp():
     )
     assert ok is True
     assert levels[0] == 0.25 and levels[-1] == 0.70 and len(levels) == 6
+
+
+# ── Plugin CRUD & set_wakeup_alarm tests (Step 3/5) ───────────────────────────
+
+def test_plugin_create_update_delete_and_wakeup_actions(monkeypatch):
+    from unittest.mock import patch
+    from core import confirm
+    from plugins import itinerario as plugin
+    from plugins import _itinerario_wakeup as wk
+
+    store = {}
+    monkeypatch.setattr(wk, "_read_profile_dict", lambda: dict(store))
+    monkeypatch.setattr(wk, "_write_profile_fields", lambda f: store.update(f))
+
+    # set_wakeup_alarm
+    res_w = plugin.run({"action": "set_wakeup_alarm", "time": "06:30", "title": "Billie Jean"})
+    assert res_w.startswith("status=done action=itinerario_wakeup ")
+    assert "time=06:30" in res_w and "Billie Jean" in res_w and "enabled=true" in res_w
+
+    # create_block
+    with patch.object(client, "create_block", return_value=(True, {"task": {"id": "t1"}}, False)) as m_cr:
+        res_c = plugin.run({"action": "create_block", "time": "14:00", "title": "Revisar PR"})
+    m_cr.assert_called_once()
+    assert res_c.startswith("status=done action=itinerario_create_block ")
+
+    # update_block
+    proj = client.project_state(_live_payload())
+    with (
+        patch.object(client, "fetch_state", return_value=(proj, None)),
+        patch.object(client, "update_block", return_value=(True, {"task": {"id": "r1"}}, False)) as m_up,
+    ):
+        res_u = plugin.run({"action": "update_block", "task_id": "Standup", "time": "08:30"})
+    m_up.assert_called_once()
+    assert res_u.startswith("status=done action=itinerario_update_block ")
+
+    # delete_block & delete_alarm must gate through core.confirm (fail-closed when headless)
+    old_show = confirm._show_cb
+    confirm._show_cb = None
+    try:
+        with (
+            patch.object(client, "fetch_state", return_value=(proj, None)),
+            patch.object(client, "delete_block") as m_del,
+        ):
+            res_d = plugin.run({"action": "delete_block", "task_id": "Standup"})
+        m_del.assert_not_called()
+        assert res_d.startswith("status=ask action=itinerario_delete_block ")
+
+        res_da = plugin.run({"action": "delete_alarm", "task_id": "wakeup"})
+        assert res_da.startswith("status=ask action=itinerario_delete_alarm ")
+    finally:
+        confirm._show_cb = old_show
