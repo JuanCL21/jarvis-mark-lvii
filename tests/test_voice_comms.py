@@ -576,3 +576,40 @@ def test_voice_comms_returns_ask_on_auth_challenge_and_shares_browser() -> None:
             assert "Google sign-in required" in res_mt
     finally:
         reset_service_for_tests()
+
+
+async def test_identity_browser_fallback_chain_and_no_sandbox_guard(tmp_path) -> None:
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import human_driver
+
+    fake_context = MagicMock()
+    fake_context.pages = []
+    fake_context.close = AsyncMock()
+
+    calls: list[dict[str, object]] = []
+
+    async def _fake_launch(**kwargs):
+        calls.append(kwargs)
+        # Fail chrome, succeed on msedge
+        if kwargs.get("channel") == "chrome":
+            raise RuntimeError("chrome not installed")
+        return fake_context
+
+    fake_pw = MagicMock()
+    fake_pw.chromium.launch_persistent_context = AsyncMock(side_effect=_fake_launch)
+    fake_pw.stop = AsyncMock()
+    fake_pw_cm = MagicMock()
+    fake_pw_cm.start = AsyncMock(return_value=fake_pw)
+
+    mgr = human_driver.IdentityBrowserManager(profile_dir=tmp_path / "fb_prof")
+    with patch.object(human_driver, "_try_import_async_playwright", return_value=lambda: fake_pw_cm), \
+         patch.object(human_driver, "_DEFAULT_LAUNCH_ARGS", ("--no-sandbox", "--disable-blink-features=AutomationControlled")), \
+         patch.object(human_driver.sys, "platform", "win32"):
+        ctx = await mgr.ensure_context(headless=False)
+        assert ctx is fake_context
+        assert mgr.launched_browser == "channel=msedge"
+        assert len(calls) == 2
+        assert calls[0]["channel"] == "chrome"
+        assert calls[1]["channel"] == "msedge"
+        assert "--no-sandbox" not in calls[1]["args"]
+        await mgr.shutdown()

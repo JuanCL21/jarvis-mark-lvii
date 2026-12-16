@@ -8,12 +8,17 @@ persistent Chrome window.
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
+import os
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
 from config import paths
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 _DEFAULT_LAUNCH_ARGS = (
@@ -249,8 +254,24 @@ async def detect_auth_challenge(page: Any) -> str | None:
     return None
 
 
+def _find_brave_executable() -> Path | None:
+    """Return path to installed Brave browser on Windows if present."""
+    candidates: list[Path] = [
+        Path(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
+    ]
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data:
+        candidates.append(
+            Path(local_app_data) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe"
+        )
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
 class IdentityBrowserManager:
-    """Shared persistent Chrome context manager for Discord Web and Google Meet tabs."""
+    """Shared persistent browser context manager for Discord Web and Google Meet tabs."""
 
     def __init__(
         self,
@@ -262,6 +283,7 @@ class IdentityBrowserManager:
         self._viewport = dict(viewport or _DEFAULT_VIEWPORT)
         self._pw: Any | None = None
         self._context: Any | None = None
+        self._launched_browser: str | None = None
         self._tabs: dict[str, Any] = {}
         self._lock = asyncio.Lock()
 
@@ -273,11 +295,15 @@ class IdentityBrowserManager:
     def active(self) -> bool:
         return self._context is not None
 
+    @property
+    def launched_browser(self) -> str | None:
+        return self._launched_browser
+
     def has_playwright(self) -> bool:
         return _try_import_async_playwright() is not None
 
     async def ensure_context(self, *, headless: bool = False) -> Any:
-        """Launch (or reuse) the single persistent Chrome context."""
+        """Launch (or reuse) the single persistent browser context with real-browser fallback."""
         async with self._lock:
             if self._context is not None:
                 return self._context
@@ -289,30 +315,52 @@ class IdentityBrowserManager:
             prof_dir = self.profile_dir
             prof_dir.mkdir(parents=True, exist_ok=True)
             launch_args = list(_DEFAULT_LAUNCH_ARGS)
+            if sys.platform == "win32":
+                # --no-sandbox triggers STATUS_BREAKPOINT (0x80000003 / 2147483651) on Windows persistent contexts
+                launch_args = [a for a in launch_args if a != "--no-sandbox"]
+
+            attempts: list[tuple[str, dict[str, Any]]] = [
+                ("channel=chrome", {"channel": "chrome"}),
+                ("channel=msedge", {"channel": "msedge"}),
+            ]
+            brave_exe = _find_brave_executable()
+            if brave_exe is not None:
+                attempts.append((f"brave ({brave_exe})", {"executable_path": str(brave_exe)}))
+            attempts.append(("playwright-chromium", {}))
 
             pw = await async_pw().start()
+            context: Any | None = None
+            last_exc: Exception | None = None
+            launched_label: str | None = None
             try:
-                try:
-                    context = await pw.chromium.launch_persistent_context(
-                        user_data_dir=str(prof_dir),
-                        headless=headless,
-                        channel="chrome",
-                        viewport=self._viewport,
-                        args=launch_args,
-                    )
-                except Exception:
-                    context = await pw.chromium.launch_persistent_context(
-                        user_data_dir=str(prof_dir),
-                        headless=headless,
-                        viewport=self._viewport,
-                        args=launch_args,
-                    )
+                for label, extra_kwargs in attempts:
+                    try:
+                        context = await pw.chromium.launch_persistent_context(
+                            user_data_dir=str(prof_dir),
+                            headless=headless,
+                            viewport=self._viewport,
+                            args=launch_args,
+                            **extra_kwargs,
+                        )
+                        launched_label = label
+                        logger.info(
+                            "[IdentityBrowser] Launched persistent context via %s (profile=%s)",
+                            label,
+                            prof_dir,
+                        )
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                        logger.debug("[IdentityBrowser] Launch failed for %s: %s", label, exc)
+                if context is None:
+                    raise last_exc or RuntimeError("Failed to launch any browser context.")
             except Exception:
                 await pw.stop()
                 raise
 
             self._pw = pw
             self._context = context
+            self._launched_browser = launched_label
             return context
 
     async def open_tab(self, name: str, *, headless: bool = False) -> Any:
@@ -369,10 +417,12 @@ class IdentityBrowserManager:
                 pass
         self._context = None
         self._pw = None
+        self._launched_browser = None
 
     def status(self) -> dict[str, Any]:
         return {
             "active": self.active,
+            "launched_browser": self._launched_browser,
             "open_tabs": sorted(self._tabs.keys()),
             "profile_dir": str(self.profile_dir),
             "has_playwright": self.has_playwright(),
