@@ -153,9 +153,100 @@ def find_virtual_loopback_device(preferred_name: str | None = None) -> int | Non
         if int(dev.get("max_input_channels", 0)) <= 0:
             continue
         low = str(dev.get("name", "")).lower()
-        if "cable output" in low or ("vb-audio" in low and "output" in low):
+        if (
+            "cable output" in low
+            or "cable-a output" in low
+            or "cable-b output" in low
+            or ("vb-audio" in low and "output" in low)
+            or ("voicemeeter" in low and "out" in low)
+        ):
             return idx
     return None
+
+
+def find_virtual_input_device(preferred_name: str | None = None) -> int | None:
+    """Detect virtual input device ('CABLE Output' / secondary virtual cable) for incoming call audio."""
+    return find_virtual_loopback_device(preferred_name=preferred_name)
+
+
+class TurnTakingGate:
+    """Lightweight RMS energy detector + human silence hold gate for natural turn-taking.
+
+    Prevents JARVIS from interrupting a speaker mid-sentence by requiring continuous
+    silence of at least *silence_hold_ms* before signaling readiness to reply.
+    """
+
+    def __init__(
+        self,
+        *,
+        rms_threshold: float = 0.015,
+        silence_hold_ms: int = 650,
+        sample_rate: int = 48000,
+    ) -> None:
+        if sample_rate <= 0:
+            raise ValueError(f"sample_rate must be positive, got {sample_rate}")
+        self.rms_threshold = max(0.0, float(rms_threshold))
+        self.silence_hold_ms = max(0, int(silence_hold_ms))
+        self.sample_rate = int(sample_rate)
+        self._speaking: bool = False
+        self._heard_speech: bool = False
+        self._silence_ms: float = 0.0
+        self._last_rms: float = 0.0
+
+    @staticmethod
+    def compute_rms(chunk: np.ndarray) -> float:
+        """Compute normalized float32 RMS energy in [0.0, 1.0+] for mono/stereo PCM."""
+        arr = np.asarray(chunk)
+        if arr.size == 0:
+            return 0.0
+        if arr.dtype == np.int16:
+            work = arr.astype(np.float32) / 32768.0
+        else:
+            work = arr.astype(np.float32, copy=False)
+        return float(math.sqrt(float(np.mean(np.square(work)))))
+
+    @property
+    def is_speaking(self) -> bool:
+        return self._speaking
+
+    @property
+    def silence_ms(self) -> float:
+        return self._silence_ms
+
+    @property
+    def last_rms(self) -> float:
+        return self._last_rms
+
+    @property
+    def can_reply(self) -> bool:
+        return (not self._speaking) and (self._silence_ms >= float(self.silence_hold_ms))
+
+    def feed(self, chunk: np.ndarray, *, sample_rate: int | None = None) -> bool:
+        """Process an incoming PCM audio frame and return True when safe to reply."""
+        arr = np.asarray(chunk)
+        sr = int(sample_rate or self.sample_rate)
+        if sr <= 0:
+            raise ValueError(f"sample_rate must be positive, got {sr}")
+        frames = int(arr.shape[0]) if arr.ndim >= 1 else 0
+        chunk_ms = (frames / float(sr)) * 1000.0 if frames > 0 else 0.0
+
+        energy = self.compute_rms(arr)
+        self._last_rms = energy
+        if energy >= self.rms_threshold:
+            self._speaking = True
+            self._heard_speech = True
+            self._silence_ms = 0.0
+        else:
+            self._speaking = False
+            self._silence_ms += chunk_ms
+        return self.can_reply
+
+    def reset(self) -> None:
+        """Reset turn-taking state for a new conversational turn."""
+        self._speaking = False
+        self._heard_speech = False
+        self._silence_ms = 0.0
+        self._last_rms = 0.0
 
 
 def play_to_virtual_mic(

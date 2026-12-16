@@ -63,6 +63,7 @@ def test_virtual_audio_device_detection_and_echo_guard() -> None:
         assert len(vdevs) == 2
         assert audio_router.find_virtual_mic_device() == 1
         assert audio_router.find_virtual_loopback_device() == 2
+        assert audio_router.find_virtual_input_device() == 2
 
         ok, msg = audio_router.play_to_virtual_mic(np.zeros(2400, dtype=np.float32), src_sr=24000)
         assert ok is True
@@ -146,7 +147,7 @@ async def test_discord_adapter_join_play_speak_leave_mocked() -> None:
 async def test_meet_adapter_url_validation_and_lifecycle_mocked(tmp_path) -> None:
     import pytest
     from unittest.mock import AsyncMock
-    from core.voice_bridge import meet_client
+    from core.voice_bridge import human_driver, meet_client
 
     with pytest.raises(ValueError, match="meet.google.com"):
         meet_client.validate_meet_url("https://evil.example.com/abc-defg-hij")
@@ -159,14 +160,18 @@ async def test_meet_adapter_url_validation_and_lifecycle_mocked(tmp_path) -> Non
     fake_locator = MagicMock()
     fake_locator.count = AsyncMock(return_value=1)
     fake_locator.click = AsyncMock()
+    fake_locator.bounding_box = AsyncMock(return_value=None)
     fake_locator.first = fake_locator
 
-    fake_page = MagicMock()
+    fake_page = MagicMock(url="https://meet.google.com/abc-defg-hij")
     fake_page.goto = AsyncMock()
+    fake_page.close = AsyncMock()
+    fake_page.is_closed.return_value = False
     fake_page.locator.return_value = fake_locator
 
     fake_context = MagicMock()
     fake_context.pages = [fake_page]
+    fake_context.new_page = AsyncMock(return_value=fake_page)
     fake_context.close = AsyncMock()
 
     fake_pw = MagicMock()
@@ -177,7 +182,9 @@ async def test_meet_adapter_url_validation_and_lifecycle_mocked(tmp_path) -> Non
     fake_pw_cm.start = AsyncMock(return_value=fake_pw)
 
     adapter = meet_client.GoogleMeetAdapter(profile_dir=tmp_path / "meet_prof")
-    with patch.object(meet_client, "_try_import_async_playwright", return_value=lambda: fake_pw_cm):
+    with patch.object(human_driver, "_try_import_async_playwright", return_value=lambda: fake_pw_cm), \
+         patch.object(human_driver, "detect_auth_challenge", new=AsyncMock(return_value=None)), \
+         patch.object(human_driver.asyncio, "sleep", new=AsyncMock()):
         res = await adapter.join(
             "https://meet.google.com/abc-defg-hij",
             headless=True,
@@ -201,6 +208,48 @@ async def test_meet_adapter_url_validation_and_lifecycle_mocked(tmp_path) -> Non
         assert left["active"] is False
         fake_context.close.assert_awaited_once()
         fake_pw.stop.assert_awaited_once()
+
+
+async def test_meet_adapter_pauses_on_auth_challenge(tmp_path) -> None:
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import human_driver, meet_client
+
+    fake_page = MagicMock(url="https://accounts.google.com/v3/signin")
+    fake_page.goto = AsyncMock()
+    fake_page.close = AsyncMock()
+    fake_page.is_closed.return_value = False
+
+    mgr = human_driver.IdentityBrowserManager(profile_dir=tmp_path / "id_prof")
+    with patch.object(mgr, "open_tab", new=AsyncMock(return_value=fake_page)), \
+         patch.object(human_driver.asyncio, "sleep", new=AsyncMock()):
+        adapter = meet_client.GoogleMeetAdapter(browser_manager=mgr)
+        res = await adapter.join("https://meet.google.com/abc-defg-hij", headless=True, enable_captions=False)
+        assert res["active"] is False
+        assert "Google sign-in" in res["auth_challenge"]
+        assert adapter.active is False
+
+
+def test_turn_taking_gate_waits_for_human_silence_hold() -> None:
+    gate = audio_router.TurnTakingGate(rms_threshold=0.02, silence_hold_ms=650, sample_rate=48000)
+    # 100 ms speech frame (4800 samples at 48 kHz)
+    loud = np.full(4800, 0.25, dtype=np.float32)
+    quiet = np.zeros(4800, dtype=np.float32)
+
+    assert gate.feed(loud) is False
+    assert gate.is_speaking is True
+
+    # 600 ms silence -> still below 650 ms hold
+    for _ in range(6):
+        assert gate.feed(quiet) is False
+    assert gate.silence_ms == 600.0
+
+    # +100 ms silence -> 700 ms >= 650 ms -> safe to reply
+    assert gate.feed(quiet) is True
+    assert gate.can_reply is True
+
+    # New speech resets silence counter immediately
+    assert gate.feed(loud) is False
+    assert gate.silence_ms == 0.0
 
 
 def test_voice_bridge_dedicated_loop_and_idempotent_mic_mute() -> None:
