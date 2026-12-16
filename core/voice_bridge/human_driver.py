@@ -57,7 +57,7 @@ _AUTH_DOM_SELECTORS: tuple[tuple[str, str], ...] = (
         "Login password prompt detected",
     ),
     (
-        'text="¿Ya tienes una cuenta?", text="Already have an account?", '
+        ':text("¿Ya tienes una cuenta?"), :text("Already have an account?"), '
         'button:has-text("Continue in Browser"), a:has-text("Continue in Browser")',
         "Discord guest/login wall detected",
     ),
@@ -257,6 +257,34 @@ async def human_type(
             await human_pause(0.045, 0.135, rng=gen)
 
 
+async def first_visible(page: Any, selector: str, *, max_check: int = 5) -> Any | None:
+    """Return the first visible locator matching *selector*, or None."""
+    try:
+        loc = page.locator(selector)
+        count = await loc.count()
+        if count <= 0:
+            return None
+        candidates = [loc.first] if count == 1 else [loc.nth(i) for i in range(min(count, max_check))]
+        for cand in candidates:
+            is_vis = getattr(cand, "is_visible", None)
+            if callable(is_vis):
+                try:
+                    res = is_vis()
+                    if asyncio.iscoroutine(res):
+                        res = await res
+                    if isinstance(res, bool):
+                        if res:
+                            return cand
+                        continue
+                    return cand
+                except Exception:
+                    return cand
+            return cand
+    except Exception:
+        return None
+    return None
+
+
 async def detect_auth_challenge(page: Any) -> str | None:
     """Inspect URL and DOM for login, 2FA, or CAPTCHA gates; return reason or None."""
     if page is None:
@@ -298,6 +326,46 @@ async def detect_auth_challenge(page: Any) -> str | None:
                 continue
 
     return None
+
+
+_MEDIA_PERMISSION_ORIGINS: tuple[str, ...] = (
+    "https://discord.com",
+    "https://meet.google.com",
+)
+
+
+def _is_profile_locked(prof_dir: Path) -> bool:
+    """Return True if another running browser holds an exclusive lock on *prof_dir*."""
+    if sys.platform == "win32":
+        lockfile = prof_dir / "lockfile"
+        if not lockfile.exists():
+            return False
+        try:
+            with open(lockfile, "r+b") as fh:
+                try:
+                    import msvcrt
+
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    return True
+            return False
+        except OSError:
+            return True
+
+    singleton = prof_dir / "SingletonLock"
+    if singleton.is_symlink():
+        try:
+            target = os.readlink(singleton)
+            pid_str = target.rsplit("-", 1)[-1]
+            if pid_str.isdigit():
+                os.kill(int(pid_str), 0)
+                return True
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+    return False
 
 
 def _find_brave_executable() -> Path | None:
@@ -360,7 +428,16 @@ class IdentityBrowserManager:
 
             prof_dir = self.profile_dir
             prof_dir.mkdir(parents=True, exist_ok=True)
+            if _is_profile_locked(prof_dir):
+                raise RuntimeError(
+                    f"Persistent browser profile '{prof_dir.name}' is locked by another running "
+                    "Edge/Chrome window. Close only that JARVIS browser window (using "
+                    f"{prof_dir}) and retry."
+                )
+
             launch_args = list(_DEFAULT_LAUNCH_ARGS)
+            if "--use-fake-ui-for-media-stream" not in launch_args:
+                launch_args.insert(0, "--use-fake-ui-for-media-stream")
             sandbox_kwargs: dict[str, Any] = {}
             if sys.platform == "win32":
                 # Avoid --no-sandbox on Windows (Playwright injects it by default unless chromium_sandbox=True,
@@ -406,6 +483,18 @@ class IdentityBrowserManager:
                 if context is None:
                     detail = " | ".join(errors) or "unknown error"
                     raise RuntimeError(f"All browser launch attempts failed: {detail}")
+
+                grant_fn = getattr(context, "grant_permissions", None)
+                if callable(grant_fn):
+                    for origin in _MEDIA_PERMISSION_ORIGINS:
+                        try:
+                            await grant_fn(["microphone", "camera"], origin=origin)
+                        except Exception as exc:
+                            logger.debug(
+                                "[IdentityBrowser] grant_permissions failed for %s: %s",
+                                origin,
+                                exc,
+                            )
             except Exception:
                 await pw.stop()
                 raise

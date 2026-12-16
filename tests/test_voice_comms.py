@@ -585,6 +585,7 @@ async def test_identity_browser_fallback_chain_and_no_sandbox_guard(tmp_path) ->
     fake_context = MagicMock()
     fake_context.pages = []
     fake_context.close = AsyncMock()
+    fake_context.grant_permissions = AsyncMock()
 
     calls: list[dict[str, object]] = []
 
@@ -613,7 +614,19 @@ async def test_identity_browser_fallback_chain_and_no_sandbox_guard(tmp_path) ->
         assert calls[1]["channel"] == "msedge"
         assert calls[1].get("chromium_sandbox") is True
         assert "--no-sandbox" not in calls[1]["args"]
+        assert "--use-fake-ui-for-media-stream" in calls[1]["args"]
+        granted_origins = [c.kwargs.get("origin") for c in fake_context.grant_permissions.await_args_list]
+        assert "https://discord.com" in granted_origins
+        assert "https://meet.google.com" in granted_origins
         await mgr.shutdown()
+
+    # Profile lock guard fails fast with actionable error before launching browser
+    with patch.object(human_driver, "_is_profile_locked", return_value=True), \
+         patch.object(human_driver, "_try_import_async_playwright", return_value=lambda: fake_pw_cm):
+        import pytest
+
+        with pytest.raises(RuntimeError, match="locked"):
+            await mgr.ensure_context(headless=False)
 
     assert "--autoplay-policy=no-user-gesture-required" in human_driver._DEFAULT_LAUNCH_ARGS
     assert "--autoplay-policy=no-user-gesture-allowed" not in human_driver._DEFAULT_LAUNCH_ARGS
@@ -653,3 +666,57 @@ async def test_detect_auth_challenge_discord_invite_and_meet_guest() -> None:
     p_meet_signin = _make_page("https://meet.google.com/abc-defg-hij", 'a:has-text("Sign in")')
     r_meet_signin = await human_driver.detect_auth_challenge(p_meet_signin)
     assert r_meet_signin is not None and "Google Meet sign-in" in r_meet_signin
+
+
+async def test_discord_web_already_connected_and_es_en_selectors(tmp_path) -> None:
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import discord_web, human_driver, meet_client
+
+    # Verify bilingual ES+EN selectors exist on both adapters
+    for token in ("Unirse al chat de voz", "Unirse a voz", "Unirse al canal de voz", "Join Voice"):
+        assert token in discord_web._SEL_JOIN_VOICE
+    for token in ("Voz conectada", "Voice Connected", "Desconectar", "Disconnect"):
+        assert token in discord_web._SEL_VOICE_CONNECTED
+    for token in ("Silenciar", "Dejar de silenciar", "Mute", "Unmute"):
+        assert token in discord_web._SEL_MUTE_TOGGLE
+    for token in ("Unirse ahora", "Solicitar unirse", "Join now", "Ask to join"):
+        assert token in meet_client._SEL_JOIN_MEET
+    for token in ("Salir de la llamada", "Leave call"):
+        assert token in meet_client._SEL_LEAVE_MEET
+
+    # Already connected page: should report already_connected=True without clicking disconnect
+    clicked = False
+
+    def _loc(selector: str):
+        m = MagicMock()
+        is_vc = "Voz conectada" in selector
+        m.count = AsyncMock(return_value=1 if is_vc else 0)
+        m.is_visible = AsyncMock(return_value=is_vc)
+        m.bounding_box = AsyncMock(return_value=None)
+        m.first = m
+        m.nth = MagicMock(return_value=m)
+
+        async def _click(**_kw):
+            nonlocal clicked
+            clicked = True
+
+        m.click = AsyncMock(side_effect=_click)
+        return m
+
+    page = MagicMock(url="https://discord.com/channels/111/222")
+    page.goto = AsyncMock()
+    page.close = AsyncMock()
+    page.is_closed.return_value = False
+    page.locator.side_effect = _loc
+
+    mgr = human_driver.IdentityBrowserManager(profile_dir=tmp_path / "id_prof")
+    adapter = discord_web.DiscordWebAdapter(browser_manager=mgr)
+    with patch.object(mgr, "open_tab", new=AsyncMock(return_value=page)), \
+         patch.object(human_driver, "detect_auth_challenge", new=AsyncMock(return_value=None)), \
+         patch.object(human_driver.asyncio, "sleep", new=AsyncMock()):
+        res = await adapter.join_channel("https://discord.com/channels/111/222", headless=True, hydration_timeout_s=1.0)
+        assert res["active"] is True
+        assert res["already_connected"] is True
+        assert res["voice_connected"] is True
+        assert res["joined_clicked"] is False
+        assert clicked is False

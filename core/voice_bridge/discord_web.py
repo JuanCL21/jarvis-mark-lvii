@@ -1,4 +1,4 @@
-"""Discord Web Identity adapter using shared persistent Chrome profile & VB-Cable.
+"""Discord Web Identity adapter using shared persistent browser profile & VB-Cable.
 
 Allows JARVIS to participate in Discord voice channels/DMs as a human-like web identity
 without touching raw credentials or bypassing CAPTCHAs/2FA/login walls.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -27,6 +28,33 @@ _DISCORD_INVITE_HOSTS = frozenset({"discord.gg", "www.discord.gg"})
 
 _CHANNEL_PATH_RE = re.compile(r"^/channels/(?:@me|\d+)(?:/\d+)?/?$", re.IGNORECASE)
 _INVITE_PATH_RE = re.compile(r"^/(?:invite/)?[a-zA-Z0-9-]{2,64}/?$")
+
+# Bilingual (ES + EN) selectors for Discord Web SPA
+_SEL_ACCEPT_INVITE = (
+    'button:has-text("Aceptar invitación"), button:has-text("Accept Invite"), '
+    'button:has-text("Continuar a Discord"), button:has-text("Continue to Discord")'
+)
+_SEL_VOICE_CONNECTED = (
+    'button[aria-label*="Desconectar" i], button[aria-label*="Disconnect" i], '
+    ':text-is("Voz conectada"), :text-is("Voice Connected")'
+)
+_SEL_JOIN_VOICE = (
+    'button:has-text("Unirse al chat de voz"), button:has-text("Unirse a voz"), '
+    'button:has-text("Unirse al canal de voz"), '
+    'button:has-text("Join Voice Chat"), button:has-text("Join Voice"), '
+    'button[aria-label*="Unirse al chat de voz" i], button[aria-label*="Unirse a voz" i], '
+    'button[aria-label*="Unirse al canal de voz" i], button[aria-label*="Join Voice" i], '
+    'button[aria-label*="Iniciar llamada de voz" i], button[aria-label*="Start Voice Call" i]'
+)
+_SEL_DISCONNECT = (
+    'button[aria-label*="Desconectar" i], button[aria-label*="Disconnect" i], '
+    'button[aria-label*="Abandonar llamada" i], button[aria-label*="Leave Call" i]'
+)
+_SEL_MUTE_TOGGLE = (
+    'button[aria-label*="Silenciar" i], button[aria-label*="Dejar de silenciar" i], '
+    'button[aria-label*="Desactivar silencio" i], '
+    'button[aria-label*="Mute" i], button[aria-label*="Unmute" i]'
+)
 
 
 def validate_discord_url(channel_url_or_invite: str) -> str:
@@ -61,6 +89,17 @@ def validate_discord_url(channel_url_or_invite: str) -> str:
     raise ValueError(f"Only discord.com or discord.gg URLs are allowed (got: {channel_url_or_invite!r}).")
 
 
+_first_visible = human_driver.first_visible
+
+
+def _extract_channel_id(url: str) -> str | None:
+    parsed = urlparse(url)
+    parts = [p for p in (parsed.path or "").split("/") if p]
+    if len(parts) >= 3 and parts[0].lower() == "channels" and parts[2].isdigit():
+        return parts[2]
+    return None
+
+
 class DiscordWebAdapter:
     """Async lifecycle manager for a Discord Web voice session sharing IdentityBrowserManager."""
 
@@ -92,13 +131,17 @@ class DiscordWebAdapter:
     def active(self) -> bool:
         return self._call_active
 
+    async def _is_voice_connected(self, page: Any) -> bool:
+        return (await _first_visible(page, _SEL_VOICE_CONNECTED)) is not None
+
     async def join_channel(
         self,
         channel_url_or_invite: str,
         *,
         headless: bool = False,
+        hydration_timeout_s: float = 15.0,
     ) -> dict[str, Any]:
-        """Navigate organically to a Discord channel/DM/invite and join voice."""
+        """Navigate organically to a Discord channel/DM/invite, wait for SPA hydration, and join voice."""
         target_url = validate_discord_url(channel_url_or_invite)
 
         if self._call_active:
@@ -106,65 +149,95 @@ class DiscordWebAdapter:
 
         page = await self._browser.open_tab("discord", headless=headless)
         await page.goto(target_url, wait_until="domcontentloaded")
-        await human_driver.human_pause(0.45, 0.95)
+        await human_driver.human_pause(0.45, 0.90)
 
-        auth_reason = await human_driver.detect_auth_challenge(page)
-        if auth_reason:
-            self._page = page
-            self._url = None
-            self._call_active = False
-            return {
-                "active": False,
-                "call_active": False,
-                "auth_challenge": auth_reason,
-                "url": target_url,
-                "joined_clicked": False,
-                "muted": self._muted,
-                "profile_dir": str(self.profile_dir),
-            }
+        parsed_host = urlparse(target_url).netloc.lower()
+        is_invite = parsed_host in _DISCORD_INVITE_HOSTS or "/invite/" in target_url.lower()
+        channel_id = _extract_channel_id(target_url)
+
+        # Wait for real Discord SPA hydration (up to hydration_timeout_s)
+        deadline = time.monotonic() + max(0.5, float(hydration_timeout_s))
+        invite_accepted = False
+        already_connected = False
+        join_btn: Any | None = None
+
+        while True:
+            auth_reason = await human_driver.detect_auth_challenge(page)
+            if auth_reason:
+                self._page = page
+                self._url = None
+                self._call_active = False
+                return {
+                    "active": False,
+                    "call_active": False,
+                    "auth_challenge": auth_reason,
+                    "url": target_url,
+                    "joined_clicked": False,
+                    "already_connected": False,
+                    "muted": self._muted,
+                    "profile_dir": str(self.profile_dir),
+                }
+
+            if is_invite and not invite_accepted:
+                accept_btn = await _first_visible(page, _SEL_ACCEPT_INVITE)
+                if accept_btn is not None:
+                    await human_driver.human_move_and_click(page, accept_btn, timeout=5000)
+                    invite_accepted = True
+                    await human_driver.human_pause(0.60, 1.10)
+                    continue
+
+            join_btn = await _first_visible(page, _SEL_JOIN_VOICE)
+            if join_btn is not None:
+                break
+
+            if await self._is_voice_connected(page):
+                already_connected = True
+                break
+
+            # Fallback: if navigating directly to a voice channel URL opened the guild sidebar,
+            # clicking the sidebar voice channel entry joins voice directly.
+            if channel_id and time.monotonic() > (deadline - max(2.0, hydration_timeout_s * 0.45)):
+                sidebar_sel = (
+                    f'a[data-list-item-id="channels___{channel_id}"], '
+                    f'a[href*="/channels/"][href$="/{channel_id}"]'
+                )
+                sidebar_item = await _first_visible(page, sidebar_sel)
+                if sidebar_item is not None:
+                    join_btn = sidebar_item
+                    break
+
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.4)
 
         self._page = page
+        joined_clicked = False
 
-        # If invite page, accept invite organically first
-        parsed_host = urlparse(target_url).netloc.lower()
-        if parsed_host in _DISCORD_INVITE_HOSTS or "/invite/" in target_url.lower():
+        if already_connected:
+            # Already connected to voice: keep connected without clicking disconnect
+            pass
+        elif join_btn is not None:
             try:
-                accept_btn = page.locator(
-                    'button:has-text("Accept Invite"), button:has-text("Aceptar invitación"), '
-                    'button:has-text("Continue to Discord"), button:has-text("Continuar a Discord")'
-                ).first
-                if await accept_btn.count() > 0:
-                    await human_driver.human_move_and_click(page, accept_btn, timeout=5000)
-                    await human_driver.human_pause(0.50, 1.00)
-                    auth_after = await human_driver.detect_auth_challenge(page)
-                    if auth_after:
-                        self._call_active = False
-                        return {
-                            "active": False,
-                            "call_active": False,
-                            "auth_challenge": auth_after,
-                            "url": target_url,
-                            "joined_clicked": False,
-                            "muted": self._muted,
-                            "profile_dir": str(self.profile_dir),
-                        }
+                await human_driver.human_move_and_click(page, join_btn, timeout=5000)
+                joined_clicked = True
+                # Brief confirmation poll for "Voz conectada" / "Voice Connected"
+                confirm_deadline = time.monotonic() + 6.0
+                while time.monotonic() < confirm_deadline:
+                    if await self._is_voice_connected(page):
+                        break
+                    # Some channels show a secondary "Unirse a voz" / "Join Voice" confirmation button
+                    nested_join = await _first_visible(page, _SEL_JOIN_VOICE)
+                    if nested_join is not None and nested_join is not join_btn:
+                        try:
+                            await human_driver.human_move_and_click(page, nested_join, timeout=3000)
+                        except Exception:
+                            pass
+                        join_btn = nested_join
+                    await asyncio.sleep(0.35)
             except Exception:
                 pass
 
-        # Click Join Voice / Start Voice Call organically (EN + ES)
-        joined_clicked = False
-        try:
-            join_btn = page.locator(
-                'button:has-text("Join Voice"), button:has-text("Unirse al canal de voz"), '
-                'button[aria-label*="Join Voice" i], button[aria-label*="Start Voice Call" i], '
-                'button[aria-label*="Iniciar llamada de voz" i]'
-            ).first
-            if await join_btn.count() > 0:
-                await human_driver.human_move_and_click(page, join_btn, timeout=5000)
-                joined_clicked = True
-        except Exception:
-            pass
-
+        voice_connected = already_connected or await self._is_voice_connected(page)
         self._url = target_url
         self._call_active = True
         self._muted = False
@@ -173,6 +246,8 @@ class DiscordWebAdapter:
             "call_active": True,
             "url": target_url,
             "joined_clicked": joined_clicked,
+            "already_connected": already_connected,
+            "voice_connected": voice_connected,
             "muted": self._muted,
             "profile_dir": str(self.profile_dir),
         }
@@ -181,12 +256,9 @@ class DiscordWebAdapter:
         """Disconnect from Discord Web voice organically and close the Discord tab."""
         if self._page is not None:
             try:
-                disc_btn = self._page.locator(
-                    'button[aria-label*="Disconnect" i], button[aria-label*="Desconectar" i], '
-                    'button[aria-label*="Leave Call" i], button[aria-label*="Abandonar llamada" i]'
-                ).first
-                if await disc_btn.count() > 0:
-                    await human_driver.human_move_and_click(self._page, disc_btn, timeout=2000)
+                disc_btn = await _first_visible(self._page, _SEL_DISCONNECT)
+                if disc_btn is not None:
+                    await human_driver.human_move_and_click(self._page, disc_btn, timeout=2500)
                     await human_driver.human_pause(0.20, 0.45)
             except Exception:
                 pass
@@ -239,15 +311,13 @@ class DiscordWebAdapter:
         return {"spoken": ok, "detail": msg}
 
     async def toggle_mute(self) -> dict[str, Any]:
-        """Toggle Discord Web microphone mute organically."""
+        """Toggle Discord Web microphone mute organically (ES + EN)."""
         if not self._call_active or self._page is None:
             raise RuntimeError("No active Discord Web voice session.")
         try:
-            mute_btn = self._page.locator(
-                'button[aria-label*="Mute" i], button[aria-label*="Silenciar" i]'
-            ).first
-            if await mute_btn.count() > 0:
-                await human_driver.human_move_and_click(self._page, mute_btn, timeout=2000)
+            mute_btn = await _first_visible(self._page, _SEL_MUTE_TOGGLE)
+            if mute_btn is not None:
+                await human_driver.human_move_and_click(self._page, mute_btn, timeout=2500)
         except Exception:
             pass
         self._muted = not self._muted

@@ -175,6 +175,7 @@ async def _smoke_discord_web(url: str, *, hold: int = 2) -> int:
         route = f"VB-Cable #{mic_idx}" if mic_idx is not None else "NO_VB_CABLE"
         print(
             f"[discord-web] active={res.get('active')} joined_clicked={res.get('joined_clicked')} "
+            f"already_connected={res.get('already_connected')} voice_connected={res.get('voice_connected')} "
             f"auth={auth} audio_route={route} latency_ms={latency_ms:.1f}"
         )
         await _wait_hold(hold)
@@ -196,7 +197,7 @@ async def _smoke_meet(url: str, *, hold: int = 2) -> int:
         route = f"VB-Cable #{mic_idx}" if mic_idx is not None else "NO_VB_CABLE"
         print(
             f"[google-meet] active={res.get('active')} joined_clicked={res.get('joined_clicked')} "
-            f"auth={auth} audio_route={route} latency_ms={latency_ms:.1f}"
+            f"in_call={res.get('in_call')} auth={auth} audio_route={route} latency_ms={latency_ms:.1f}"
         )
         await _wait_hold(hold)
         return 0
