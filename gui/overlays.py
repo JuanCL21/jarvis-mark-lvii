@@ -18,7 +18,7 @@ from PyQt6.QtGui import (
     QPainter, QPen, QPixmap,
 )
 from PyQt6.QtWidgets import (
-    QComboBox, QFrame, QGridLayout, QHBoxLayout,
+    QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget, QProgressBar, QSlider,
 )
 
@@ -2422,6 +2422,373 @@ class AddPersonOverlay(QWidget):
     def _do_close(self) -> None:
         self.hide()
         self.closed.emit()
+
+
+class ItinerarioOverlay(QWidget):
+    """Compact HUD overlay for Itinerario schedule & decoupled Wakeup Alarm.
+
+    All network I/O, yt-dlp music resolution, and mutations run on daemon worker
+    threads and marshal UI updates back onto the Qt main thread via pyqtSignal.
+    """
+
+    _state_loaded = pyqtSignal(object, str)   # state_dict | None, conn_label
+    _action_done = pyqtSignal(bool, str)      # ok, message
+    _OW = 500
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            ItinerarioOverlay {{
+                background: {C.PANEL};
+                border: {UI_BORDER_W}px solid {C.BORDER_B};
+                border-radius: {UI_RADIUS}px;
+            }}
+        """)
+        self._state_loaded.connect(self._on_state_loaded)
+        self._action_done.connect(self._on_action_done)
+
+        self._fs = (
+            f"QLineEdit {{ background: {C.DARK}; color: {C.TEXT}; "
+            f"border: 1px solid {C.BORDER}; border-radius: {UI_RADIUS}px; padding: 4px 8px; }}"
+            f"QLineEdit:focus {{ border: 1px solid {C.PRI}; }}"
+        )
+        chk_css = f"QCheckBox {{ color: {C.TEXT_MED}; background: transparent; }}"
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 14, 20, 14)
+        root.setSpacing(8)
+
+        # ── 1. Cabecera: estado de conexión + abrir web ───────────────────────
+        hdr = QHBoxLayout()
+        hdr.setSpacing(8)
+        hdr.addWidget(self._lbl("📅  ITINERARIO", 12, True))
+        self._conn_lbl = self._lbl("Sincronizando…", 8, False, C.TEXT_DIM)
+        hdr.addWidget(self._conn_lbl, 1)
+
+        web_btn = QPushButton("🌐  ABRIR WEB ITINERARIO")
+        web_btn.setFixedHeight(28)
+        web_btn.setFont(hud_font(8, QFont.Weight.Bold))
+        web_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        web_btn.setStyleSheet(btn_css("dim"))
+        web_btn.clicked.connect(self._open_web)
+        hdr.addWidget(web_btn)
+        root.addLayout(hdr)
+
+        root.addWidget(self._hline())
+
+        # ── 2. Alarma de Despertar ────────────────────────────────────────────
+        wk_cfg = self._load_wakeup_safe()
+        root.addWidget(self._lbl("ALARMA DE DESPERTAR", 9, True, C.PRI))
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        self._wk_enabled = QPushButton()
+        self._wk_enabled.setCheckable(True)
+        self._wk_enabled.setChecked(bool(wk_cfg.get("wakeup_enabled", False)))
+        self._wk_enabled.setFixedSize(72, 28)
+        self._wk_enabled.setFont(hud_font(8, QFont.Weight.Bold))
+        self._wk_enabled.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._style_toggle(self._wk_enabled)
+        self._wk_enabled.toggled.connect(lambda _=False: self._style_toggle(self._wk_enabled))
+        row1.addWidget(self._wk_enabled)
+
+        row1.addWidget(self._lbl("HORA", 8, False, C.TEXT_DIM))
+        self._wk_time = QLineEdit(str(wk_cfg.get("wakeup_time") or "06:30"))
+        self._wk_time.setFixedSize(74, 28)
+        self._wk_time.setFont(hud_font(10))
+        self._wk_time.setPlaceholderText("06:30")
+        self._wk_time.setStyleSheet(self._fs)
+        row1.addWidget(self._wk_time)
+        row1.addStretch(1)
+        root.addLayout(row1)
+
+        self._wk_suppress = QCheckBox("Esperar a la hora de la alarma al encender la PC")
+        self._wk_suppress.setChecked(bool(wk_cfg.get("wakeup_suppress_boot_briefing", True)))
+        self._wk_suppress.setFont(hud_font(8))
+        self._wk_suppress.setStyleSheet(chk_css)
+        root.addWidget(self._wk_suppress)
+
+        root.addWidget(self._lbl("CANCIÓN O URL DE YOUTUBE", 8, False, C.TEXT_DIM))
+        self._wk_music = QLineEdit(str(wk_cfg.get("wakeup_music_query") or ""))
+        self._wk_music.setFixedHeight(30)
+        self._wk_music.setFont(hud_font(9))
+        self._wk_music.setPlaceholderText("Ej: Billie Jean o link de YouTube Music")
+        self._wk_music.setStyleSheet(self._fs)
+        root.addWidget(self._wk_music)
+
+        self._wk_ramp = QCheckBox("Volumen progresivo (25% → 70%)")
+        self._wk_ramp.setChecked(bool(wk_cfg.get("wakeup_progressive_volume", True)))
+        self._wk_ramp.setFont(hud_font(8))
+        self._wk_ramp.setStyleSheet(chk_css)
+        root.addWidget(self._wk_ramp)
+
+        wk_btns = QHBoxLayout()
+        wk_btns.setSpacing(8)
+        test_music_btn = QPushButton("▶  PROBAR MÚSICA")
+        test_music_btn.setFixedHeight(30)
+        test_music_btn.setFont(hud_font(8, QFont.Weight.Bold))
+        test_music_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        test_music_btn.setStyleSheet(btn_css("dim"))
+        test_music_btn.clicked.connect(self._test_music)
+        wk_btns.addWidget(test_music_btn, 1)
+
+        save_wk_btn = QPushButton("💾  GUARDAR")
+        save_wk_btn.setFixedHeight(30)
+        save_wk_btn.setFont(hud_font(8, QFont.Weight.Bold))
+        save_wk_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_wk_btn.setStyleSheet(btn_css("primary"))
+        save_wk_btn.clicked.connect(self._save_wakeup)
+        wk_btns.addWidget(save_wk_btn, 1)
+        root.addLayout(wk_btns)
+
+        self._status_lbl = self._lbl("", 8, False, C.TEXT_DIM)
+        root.addWidget(self._status_lbl)
+
+        root.addWidget(self._hline())
+
+        # ── 3. Agenda / Alarmas de Hoy ────────────────────────────────────────
+        root.addWidget(self._lbl("AGENDA / ALARMAS DE HOY", 9, True, C.PRI))
+
+        add_row = QHBoxLayout()
+        add_row.setSpacing(6)
+        self._new_time = QLineEdit()
+        self._new_time.setFixedSize(68, 28)
+        self._new_time.setFont(hud_font(9))
+        self._new_time.setPlaceholderText("HH:MM")
+        self._new_time.setStyleSheet(self._fs)
+        add_row.addWidget(self._new_time)
+
+        self._new_title = QLineEdit()
+        self._new_title.setFixedHeight(28)
+        self._new_title.setFont(hud_font(9))
+        self._new_title.setPlaceholderText("Nuevo bloque o alarma...")
+        self._new_title.setStyleSheet(self._fs)
+        add_row.addWidget(self._new_title, 1)
+
+        add_btn = QPushButton("+ AGREGAR")
+        add_btn.setFixedHeight(28)
+        add_btn.setFont(hud_font(8, QFont.Weight.Bold))
+        add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_btn.setStyleSheet(btn_css("primary"))
+        add_btn.clicked.connect(self._add_block)
+        add_row.addWidget(add_btn)
+        root.addLayout(add_row)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        self._blocks_lay = QVBoxLayout(inner)
+        self._blocks_lay.setContentsMargins(0, 0, 4, 0)
+        self._blocks_lay.setSpacing(4)
+        self._blocks_lay.addWidget(self._lbl("Cargando bloques…", 8, False, C.TEXT_DIM))
+        self._blocks_lay.addStretch(1)
+        scroll.setWidget(inner)
+        root.addWidget(scroll, 1)
+
+        close_btn = QPushButton("CERRAR")
+        close_btn.setFixedHeight(32)
+        close_btn.setFont(hud_font(9))
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setStyleSheet(btn_css("dim"))
+        close_btn.clicked.connect(self.hide)
+        root.addWidget(close_btn)
+
+        self._refresh_state_async()
+
+    def _lbl(self, txt: str, fs: int = 9, bold: bool = False, color: str = C.PRI) -> QLabel:
+        w = QLabel(txt)
+        w.setWordWrap(True)
+        w.setFont(hud_font(fs, QFont.Weight.Bold if bold else QFont.Weight.Normal))
+        w.setStyleSheet(f"color: {color}; background: transparent;")
+        return w
+
+    def _hline(self) -> QFrame:
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
+        return line
+
+    def _style_toggle(self, btn: QPushButton) -> None:
+        on = btn.isChecked()
+        btn.setText("ON" if on else "OFF")
+        if on:
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI}; "
+                f"border: 1px solid {C.PRI}; border-radius: {UI_RADIUS}px; }}"
+            )
+        else:
+            btn.setStyleSheet(
+                f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; "
+                f"border: 1px solid {C.BORDER}; border-radius: {UI_RADIUS}px; }}"
+            )
+
+    @staticmethod
+    def _load_wakeup_safe() -> dict:
+        try:
+            from plugins import _itinerario_wakeup as wk
+            return wk.get_wakeup_config()
+        except Exception:
+            return {}
+
+    def _open_web(self) -> None:
+        import webbrowser
+        try:
+            from plugins import _itinerario_client as ic
+            url = ic.load_config().get("base_url") or ic.DEFAULT_BASE_URL
+        except Exception:
+            url = "http://127.0.0.1:3456"
+        webbrowser.open(url)
+
+    def _emit_state(self, state, label: str) -> None:
+        try:
+            self._state_loaded.emit(state, label)
+        except RuntimeError:
+            pass
+
+    def _emit_action(self, ok: bool, msg: str) -> None:
+        try:
+            self._action_done.emit(ok, msg)
+        except RuntimeError:
+            pass
+
+    def _save_wakeup(self) -> None:
+        payload = {
+            "wakeup_enabled": self._wk_enabled.isChecked(),
+            "wakeup_time": self._wk_time.text().strip(),
+            "wakeup_suppress_boot_briefing": self._wk_suppress.isChecked(),
+            "wakeup_music_query": self._wk_music.text().strip(),
+            "wakeup_progressive_volume": self._wk_ramp.isChecked(),
+        }
+        self._status_lbl.setText("Guardando…")
+
+        def _worker():
+            try:
+                from plugins import _itinerario_wakeup as wk
+                saved = wk.save_wakeup_config(payload)
+                self._emit_action(True, f"Guardado ✓ (Alarma {saved['wakeup_time']})")
+            except Exception as exc:
+                self._emit_action(False, f"Error: {exc}")
+
+        threading.Thread(target=_worker, daemon=True, name="itin-save-wakeup").start()
+
+    def _test_music(self) -> None:
+        query = self._wk_music.text().strip()
+        ramp = self._wk_ramp.isChecked()
+        if not query:
+            self._on_action_done(False, "Escribe una canción o pega una URL de YouTube.")
+            return
+        self._status_lbl.setText("Resolviendo música…")
+        try:
+            from plugins import _itinerario_wakeup as wk
+            wk.trigger_wakeup_music(
+                query,
+                progressive_volume=ramp,
+                on_done=lambda ok, msg: self._emit_action(ok, msg),
+            )
+        except Exception as exc:
+            self._on_action_done(False, f"Error: {exc}")
+
+    def _add_block(self) -> None:
+        t_str = self._new_time.text().strip()
+        title = self._new_title.text().strip()
+        if not t_str or not title:
+            self._on_action_done(False, "Indica hora (HH:MM) y título.")
+            return
+        self._status_lbl.setText("Agregando bloque…")
+
+        def _worker():
+            try:
+                from plugins import _itinerario_client as ic
+                ok, res, queued = ic.create_block(t_str, title)
+                if ok:
+                    note = " (en cola offline)" if queued else ""
+                    self._emit_action(True, f"Bloque agregado ✓{note}")
+                    self._refresh_state_async()
+                else:
+                    self._emit_action(False, f"Error: {res}")
+            except Exception as exc:
+                self._emit_action(False, f"Error: {exc}")
+
+        threading.Thread(target=_worker, daemon=True, name="itin-add-block").start()
+        self._new_time.clear()
+        self._new_title.clear()
+
+    def _delete_block(self, task_id: str) -> None:
+        self._status_lbl.setText("Eliminando bloque…")
+
+        def _worker():
+            try:
+                from plugins import _itinerario_client as ic
+                ok, res, queued = ic.delete_block(task_id)
+                if ok:
+                    note = " (en cola offline)" if queued else ""
+                    self._emit_action(True, f"Bloque eliminado ✓{note}")
+                    self._refresh_state_async()
+                else:
+                    self._emit_action(False, f"Error: {res}")
+            except Exception as exc:
+                self._emit_action(False, f"Error: {exc}")
+
+        threading.Thread(target=_worker, daemon=True, name="itin-del-block").start()
+
+    def _refresh_state_async(self) -> None:
+        def _worker():
+            try:
+                from plugins import _itinerario_client as ic
+                st, err = ic.fetch_state(timeout=2.0, allow_cache=True)
+                if st is None:
+                    self._emit_state(None, f"Sin conexión ({(err or '')[:30]})")
+                elif st.get("offline"):
+                    self._emit_state(st, "Offline Mirror")
+                else:
+                    self._emit_state(st, "Local OK")
+            except Exception as exc:
+                self._emit_state(None, f"Error: {exc}")
+
+        threading.Thread(target=_worker, daemon=True, name="itin-load-state").start()
+
+    def _on_state_loaded(self, state, conn_label: str) -> None:
+        self._conn_lbl.setText(conn_label)
+        color = C.GREEN if conn_label == "Local OK" else (C.PRI if "Offline" in conn_label else "#ff6b6b")
+        self._conn_lbl.setStyleSheet(f"color: {color}; background: transparent;")
+
+        while self._blocks_lay.count():
+            item = self._blocks_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        tasks = (state or {}).get("tasks_for_date") or []
+        if not tasks:
+            self._blocks_lay.addWidget(self._lbl("Sin bloques registrados hoy.", 8, False, C.TEXT_DIM))
+        else:
+            for t in tasks:
+                row_w = QWidget()
+                row_w.setStyleSheet("background: transparent;")
+                rl = QHBoxLayout(row_w)
+                rl.setContentsMargins(0, 2, 0, 2)
+                rl.setSpacing(6)
+                mark = "✓" if t.get("completed") else "•"
+                txt = f"{mark} {t.get('time', '')}  {t.get('title', '')}"
+                rl.addWidget(self._lbl(txt, 9, False, C.TEXT), 1)
+                tid = str(t.get("id") or "")
+                del_btn = QPushButton("✕")
+                del_btn.setFixedSize(24, 22)
+                del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                del_btn.setStyleSheet(btn_css("dim"))
+                del_btn.clicked.connect(lambda _=False, _id=tid: self._delete_block(_id))
+                rl.addWidget(del_btn)
+                self._blocks_lay.addWidget(row_w)
+        self._blocks_lay.addStretch(1)
+
+    def _on_action_done(self, ok: bool, msg: str) -> None:
+        self._status_lbl.setText(msg)
+        color = C.PRI if ok else "#ff6b6b"
+        self._status_lbl.setStyleSheet(f"color: {color}; background: transparent;")
 
 
 

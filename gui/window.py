@@ -70,6 +70,7 @@ from gui.overlays import (
     ClipboardPanel,
     ConfirmBanner,
     CustomizeOverlay,
+    ItinerarioOverlay,
     MemoryOverlay,
     PluginManagerOverlay,
     PluginSettingsOverlay,
@@ -1743,6 +1744,9 @@ class MainWindow(QMainWindow):
         self._globe_btn = _row(QPushButton("🌐  GLOBO"), self._BTN_DIM)
         self._globe_btn.clicked.connect(self._open_globe)
 
+        self._itinerario_btn = _row(QPushButton("📅  ITINERARIO"), self._BTN_DIM)
+        self._itinerario_btn.clicked.connect(self._open_itinerario)
+
         w.adjustSize()
         return w
 
@@ -2953,6 +2957,21 @@ class MainWindow(QMainWindow):
         ov.show()
         ov.raise_()
         self._plugin_settings_overlay = ov   # keep a reference so it isn't GC'd
+
+    def _open_itinerario(self):
+        self._close_controls()
+        cw = self.centralWidget()
+        ov = ItinerarioOverlay(parent=cw)
+        ow = ItinerarioOverlay._OW
+        oh = min(560, cw.height() - 16)
+        ov.setGeometry(
+            (cw.width()  - ow) // 2,
+            (cw.height() - oh) // 2,
+            ow, oh,
+        )
+        ov.show()
+        ov.raise_()
+        self._itinerario_overlay = ov   # keep a reference so it isn't GC'd
 
     # ── Clipboard intelligence ───────────────────────────────────────────────────
 
