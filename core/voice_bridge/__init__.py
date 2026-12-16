@@ -1,7 +1,7 @@
 """Isolated voice communications service (dedicated daemon event-loop thread).
 
-Runs Discord official bot and Google Meet Playwright sessions completely off the
-PyQt6 main thread and off JarvisLive's Gemini Live audio loop.
+Runs Discord official bot, Discord Web Identity, and Google Meet Playwright sessions
+completely off the PyQt6 main thread and off JarvisLive's Gemini Live audio loop.
 """
 
 from __future__ import annotations
@@ -16,6 +16,8 @@ import numpy as np
 
 from core.voice_bridge import audio_router
 from core.voice_bridge.discord_bot import DiscordVoiceAdapter
+from core.voice_bridge.discord_web import DiscordWebAdapter
+from core.voice_bridge.human_driver import IdentityBrowserManager
 from core.voice_bridge.meet_client import GoogleMeetAdapter
 
 T = TypeVar("T")
@@ -74,8 +76,11 @@ class VoiceBridgeService:
         self._thread: threading.Thread | None = None
         self._started = threading.Event()
 
+        # Single shared persistent Chrome profile across Google Meet and Discord Web
+        self.browser = IdentityBrowserManager()
         self.discord = DiscordVoiceAdapter()
-        self.meet = GoogleMeetAdapter()
+        self.discord_web = DiscordWebAdapter(browser_manager=self.browser)
+        self.meet = GoogleMeetAdapter(browser_manager=self.browser)
 
         # Idempotent local mic mute state (only restores if this bridge muted it)
         self._mic_muted_by_bridge: bool = False
@@ -153,7 +158,11 @@ class VoiceBridgeService:
         return False
 
     def is_call_active(self) -> bool:
-        return bool(self.meet.active or self.discord.status().get("connected", False))
+        return bool(
+            self.meet.active
+            or self.discord_web.active
+            or self.discord.status().get("connected", False)
+        )
 
     # ── High-level operations executed on the bridge loop ─────────────────────
 
@@ -166,13 +175,16 @@ class VoiceBridgeService:
         player: Any = None,
     ) -> dict[str, Any]:
         res = await self.meet.join(url, headless=headless, start_muted=start_muted)
-        mic_paused = self.pause_local_mic(player)
-        res["local_mic_paused"] = mic_paused
+        if res.get("active"):
+            res["local_mic_paused"] = self.pause_local_mic(player)
+        else:
+            res["local_mic_paused"] = False
         return res
 
     async def _meet_leave(self, *, player: Any = None) -> dict[str, Any]:
         res = await self.meet.leave()
-        res["local_mic_restored"] = self.restore_local_mic(player)
+        restored = False if self.discord_web.active else self.restore_local_mic(player)
+        res["local_mic_restored"] = restored
         return res
 
     async def _meet_speak(
@@ -195,12 +207,46 @@ class VoiceBridgeService:
         pcm = audio_router.to_discord_pcm_48k_stereo(audio, src_sr=sr)
         return await self.discord.speak_pcm(pcm)
 
+    async def _discord_web_join(
+        self,
+        channel_url_or_invite: str,
+        *,
+        headless: bool = False,
+        player: Any = None,
+    ) -> dict[str, Any]:
+        res = await self.discord_web.join_channel(channel_url_or_invite, headless=headless)
+        if res.get("active"):
+            res["local_mic_paused"] = self.pause_local_mic(player)
+        else:
+            res["local_mic_paused"] = False
+        return res
+
+    async def _discord_web_leave(self, *, player: Any = None) -> dict[str, Any]:
+        res = await self.discord_web.leave_channel()
+        restored = False if self.meet.active else self.restore_local_mic(player)
+        res["local_mic_restored"] = restored
+        return res
+
+    async def _discord_web_speak(
+        self, text: str, *, device_name: str | None = None, player: Any = None
+    ) -> dict[str, Any]:
+        if not self.discord_web.active:
+            raise RuntimeError("No active Discord Web voice session. Call discord_join first.")
+        self.pause_local_mic(player)
+        return await self.discord_web.speak(
+            text,
+            device_name=device_name,
+            synthesizer=_synthesize_tts_24k,
+        )
+
     def status(self) -> dict[str, Any]:
         return {
             "call_active": self.is_call_active(),
             "mic_muted_by_bridge": self._mic_muted_by_bridge,
             "discord": self.discord.status(),
+            "discord_web": self.discord_web.status(),
             "meet": self.meet.status(),
+            "browser": self.browser.status(),
         }
 
     def shutdown(self, timeout: float = 5.0) -> None:
@@ -226,7 +272,9 @@ class VoiceBridgeService:
 
     async def _close_all(self) -> None:
         await self.meet.leave()
+        await self.discord_web.leave_channel()
         await self.discord.close()
+        await self.browser.shutdown()
 
 
 _SERVICE_LOCK = threading.Lock()

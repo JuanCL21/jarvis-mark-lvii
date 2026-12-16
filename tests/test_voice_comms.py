@@ -308,21 +308,35 @@ def test_voice_comms_action_confirm_gates_untrusted_and_token_diet() -> None:
 
     reset_service_for_tests()
     try:
-        # Token diet: TOOL declaration must stay compact (< 250 est. tokens)
+        # Token diet: TOOL declaration must stay compact (<= 220 est. tokens)
         decl = {k: v for k, v in vc.TOOL.items() if k != "handler"}
         est_tokens = len(json.dumps(decl)) / 4.0
         assert len(vc.TOOL["description"]) <= 350
-        assert est_tokens < 250
+        assert est_tokens <= 220
 
-        # Confirm gate fail-closed without UI
+        # Confirm gate fail-closed without UI (both Discord bot and web modes + Meet)
         confirm.bind(None, None, None)
         for act, extra in (
+            ("discord_join", {"target": "123456", "mode": "bot"}),
+            ("discord_join", {"target": "https://discord.com/channels/1/2", "mode": "web"}),
             ("discord_join", {"target": "123456"}),
             ("meet_join", {"target": "https://meet.google.com/abc-defg-hij"}),
             ("meet_speak", {"text": "Hola equipo"}),
         ):
             res = vc.voice_comms({"action": act, **extra})
             assert "status=ask" in res
+
+        # discord_play / discord_stop clearly reject mode="web"
+        play_web = vc.voice_comms({"action": "discord_play", "mode": "web", "target": "lofi"})
+        assert "status=failed" in play_web and "mode='bot'" in play_web
+        stop_web = vc.voice_comms({"action": "discord_stop", "mode": "web"})
+        assert "status=failed" in stop_web and "mode='bot'" in stop_web
+
+        # discord_status works for both bot and web modes
+        st_bot = vc.voice_comms({"action": "discord_status", "mode": "bot"})
+        assert "status=done" in st_bot and "mode=bot" in st_bot
+        st_web = vc.voice_comms({"action": "discord_status", "mode": "web"})
+        assert "status=done" in st_web and "mode=web" in st_web
 
         # Confirm gate with UI bound returns CONFIRMATION_PENDING without executing
         shown: list[tuple[str, str]] = []
@@ -530,3 +544,35 @@ async def test_discord_web_url_validation_auth_and_lifecycle(tmp_path) -> None:
         assert left["active"] is False
         assert adapter.call_active is False
         mock_close_tab.assert_awaited_once_with("discord")
+
+
+def test_voice_comms_returns_ask_on_auth_challenge_and_shares_browser() -> None:
+    from unittest.mock import AsyncMock
+    from actions import voice_comms as vc
+    from core.voice_bridge import reset_service_for_tests, service
+
+    reset_service_for_tests()
+    try:
+        svc = service()
+        assert svc.meet._browser is svc.browser
+        assert svc.discord_web._browser is svc.browser
+
+        with patch.object(
+            svc.discord_web,
+            "join_channel",
+            new=AsyncMock(return_value={"active": False, "auth_challenge": "Discord login required"}),
+        ):
+            res_dw = vc._run_discord_join_web(svc, "https://discord.com/channels/1/2", None)
+            assert "status=ask" in res_dw
+            assert "Discord login required" in res_dw
+
+        with patch.object(
+            svc.meet,
+            "join",
+            new=AsyncMock(return_value={"active": False, "auth_challenge": "Google sign-in required"}),
+        ):
+            res_mt = vc._run_meet_join(svc, "https://meet.google.com/abc-defg-hij", None)
+            assert "status=ask" in res_mt
+            assert "Google sign-in required" in res_mt
+    finally:
+        reset_service_for_tests()
