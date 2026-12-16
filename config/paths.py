@@ -147,6 +147,10 @@ def routines_path(pid: str | None = None) -> Path:
     return profile_dir(pid) / "routines.json"
 
 
+def itinerario_cache_path(pid: str | None = None) -> Path:
+    return profile_dir(pid) / "itinerario_cache.json"
+
+
 def tasks_dir(pid: str | None = None) -> Path:
     return profile_dir(pid) / "tasks"
 
