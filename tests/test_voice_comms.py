@@ -611,5 +611,9 @@ async def test_identity_browser_fallback_chain_and_no_sandbox_guard(tmp_path) ->
         assert len(calls) == 2
         assert calls[0]["channel"] == "chrome"
         assert calls[1]["channel"] == "msedge"
+        assert calls[1].get("chromium_sandbox") is True
         assert "--no-sandbox" not in calls[1]["args"]
         await mgr.shutdown()
+
+    assert "--autoplay-policy=no-user-gesture-required" in human_driver._DEFAULT_LAUNCH_ARGS
+    assert "--autoplay-policy=no-user-gesture-allowed" not in human_driver._DEFAULT_LAUNCH_ARGS

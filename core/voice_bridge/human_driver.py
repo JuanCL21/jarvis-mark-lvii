@@ -24,7 +24,7 @@ _DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 _DEFAULT_LAUNCH_ARGS = (
     "--use-fake-ui-for-media-stream",
     "--disable-blink-features=AutomationControlled",
-    "--autoplay-policy=no-user-gesture-allowed",
+    "--autoplay-policy=no-user-gesture-required",
 )
 _PUNCTUATION_CHARS = frozenset(" ,.!?;:\n\t")
 
@@ -315,9 +315,12 @@ class IdentityBrowserManager:
             prof_dir = self.profile_dir
             prof_dir.mkdir(parents=True, exist_ok=True)
             launch_args = list(_DEFAULT_LAUNCH_ARGS)
+            sandbox_kwargs: dict[str, Any] = {}
             if sys.platform == "win32":
-                # --no-sandbox triggers STATUS_BREAKPOINT (0x80000003 / 2147483651) on Windows persistent contexts
+                # Avoid --no-sandbox on Windows (Playwright injects it by default unless chromium_sandbox=True,
+                # which causes STATUS_BREAKPOINT / exitCode=2147483651 on persistent contexts).
                 launch_args = [a for a in launch_args if a != "--no-sandbox"]
+                sandbox_kwargs["chromium_sandbox"] = True
 
             attempts: list[tuple[str, dict[str, Any]]] = [
                 ("channel=chrome", {"channel": "chrome"}),
@@ -330,7 +333,7 @@ class IdentityBrowserManager:
 
             pw = await async_pw().start()
             context: Any | None = None
-            last_exc: Exception | None = None
+            errors: list[str] = []
             launched_label: str | None = None
             try:
                 for label, extra_kwargs in attempts:
@@ -340,6 +343,7 @@ class IdentityBrowserManager:
                             headless=headless,
                             viewport=self._viewport,
                             args=launch_args,
+                            **sandbox_kwargs,
                             **extra_kwargs,
                         )
                         launched_label = label
@@ -350,10 +354,12 @@ class IdentityBrowserManager:
                         )
                         break
                     except Exception as exc:
-                        last_exc = exc
-                        logger.debug("[IdentityBrowser] Launch failed for %s: %s", label, exc)
+                        err_summary = f"{label}: {exc}"
+                        errors.append(err_summary)
+                        logger.warning("[IdentityBrowser] Launch failed for %s", err_summary)
                 if context is None:
-                    raise last_exc or RuntimeError("Failed to launch any browser context.")
+                    detail = " | ".join(errors) or "unknown error"
+                    raise RuntimeError(f"All browser launch attempts failed: {detail}")
             except Exception:
                 await pw.stop()
                 raise
