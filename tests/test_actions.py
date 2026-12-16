@@ -227,7 +227,7 @@ def test_action_video_player_no_player_safe(registry):
     assert isinstance(res, str) and len(res) > 0
 
 
-# 17. weather_report (mocked HTTP)
+# 17. weather_report (mocked HTTP, must NEVER open a browser window)
 def test_action_weather_report_mocked(registry):
     fake_resp = MagicMock()
     fake_resp.status_code = 200
@@ -243,9 +243,10 @@ def test_action_weather_report_mocked(registry):
     }
     fake_resp.raise_for_status = lambda: None
     with patch("requests.get", return_value=fake_resp), \
-         patch("urllib.request.urlopen"):
+         patch("webbrowser.open") as mock_browser:
         res = registry.run("weather_report", {"city": "Bogota"}, {})
-    assert isinstance(res, str) and len(res) > 0
+    assert isinstance(res, str) and "18°C" in res
+    mock_browser.assert_not_called()
 
 
 # 18. web_search (mocked — no real network)
