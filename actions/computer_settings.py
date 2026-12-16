@@ -112,10 +112,17 @@ def mute_get() -> bool | None:
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
             out = r.stdout.strip().lower()
             return True if out == "true" else False if out == "false" else None
-        r = subprocess.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
-        low = r.stdout.lower()
-        return True if "yes" in low else False if "no" in low else None
+        if shutil.which("wpctl"):
+            r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return "[MUTED]" in r.stdout.upper()
+        if shutil.which("pactl"):
+            r = subprocess.run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+            low = r.stdout.lower()
+            return True if "yes" in low else False if "no" in low else None
+        return None
     except Exception:
         return None
 
@@ -139,8 +146,12 @@ def mute_set(muted: bool) -> None:
                         f"set volume output muted {'true' if muted else 'false'}"],
                        capture_output=True)
     else:
-        subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted else "0"],
-                       capture_output=True)
+        if shutil.which("wpctl"):
+            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if muted else "0"],
+                           capture_output=True)
+        elif shutil.which("pactl"):
+            subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if muted else "0"],
+                           capture_output=True)
 
 
 def volume_mute():
@@ -162,8 +173,12 @@ def volume_toggle_mute():
                         "set volume output muted not (output muted of (get volume settings))"],
                        capture_output=True)
     else:
-        subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
-                       capture_output=True)
+        if shutil.which("wpctl"):
+            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"],
+                           capture_output=True)
+        elif shutil.which("pactl"):
+            subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+                           capture_output=True)
 
 
 def _win_endpoint_volume():
@@ -215,10 +230,18 @@ def volume_get() -> int | None:
             r = subprocess.run(["osascript", "-e", "output volume of (get volume settings)"],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
             return max(0, min(100, int(r.stdout.strip())))
-        r = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
-        m = re.search(r"(\d+)%", r.stdout)
-        return max(0, min(100, int(m.group(1)))) if m else None
+        if shutil.which("wpctl"):
+            r = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+            m = re.search(r"Volume:\s*([\d.]+)", r.stdout)
+            if m:
+                return max(0, min(100, round(float(m.group(1)) * 100)))
+        if shutil.which("pactl"):
+            r = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+            m = re.search(r"(\d+)%", r.stdout)
+            return max(0, min(100, int(m.group(1)))) if m else None
+        return None
     except Exception:
         return None
 
@@ -307,11 +330,18 @@ def volume_set(value: int):
                 capture_output=True)
         return
     else:
-        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{value}%"],
-            capture_output=True)
-        if value > 0:
-            subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"],
+        if shutil.which("wpctl"):
+            subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{value / 100.0:.2f}"],
                 capture_output=True)
+            if value > 0:
+                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+                    capture_output=True)
+        elif shutil.which("pactl"):
+            subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{value}%"],
+                capture_output=True)
+            if value > 0:
+                subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"],
+                    capture_output=True)
         return
 
 def _xrandr_brightness(target: float | None = None, delta: float = 0.0) -> None:

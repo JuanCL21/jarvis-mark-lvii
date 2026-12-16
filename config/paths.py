@@ -48,7 +48,7 @@ def default_windows_profile_id() -> str:
 
 
 def data_root() -> Path:
-    """Return user data root (%APPDATA%\\Jarvis on Windows), honoring JARVIS_DATA_DIR."""
+    """Return user data root (%APPDATA%\\Jarvis on Windows, XDG jarvis on Linux), honoring JARVIS_DATA_DIR."""
     override = os.environ.get("JARVIS_DATA_DIR", "").strip()
     if override:
         return Path(override)
@@ -57,14 +57,14 @@ def data_root() -> Path:
         if appdata:
             return Path(appdata) / "Jarvis"
         return Path.home() / "AppData" / "Roaming" / "Jarvis"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Jarvis"
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    return (Path(xdg) if xdg else (Path.home() / ".local" / "share")) / "Jarvis"
+    if sys.platform == "darwin" and not xdg:
+        return Path.home() / "Library" / "Application Support" / "Jarvis"
+    return (Path(xdg) if xdg else (Path.home() / ".local" / "share")) / "jarvis"
 
 
 def cache_dir() -> Path:
-    """Return shared NON-personal cache dir (%LOCALAPPDATA%\\Jarvis\\cache on Windows)."""
+    """Return shared NON-personal cache dir (%LOCALAPPDATA%\\Jarvis\\cache on Windows, XDG jarvis on Linux)."""
     override = os.environ.get("JARVIS_CACHE_DIR", "").strip()
     if override:
         return Path(override)
@@ -73,10 +73,10 @@ def cache_dir() -> Path:
         if local:
             return Path(local) / "Jarvis" / "cache"
         return Path.home() / "AppData" / "Local" / "Jarvis" / "cache"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "Jarvis"
     xdg = os.environ.get("XDG_CACHE_HOME", "").strip()
-    return (Path(xdg) if xdg else (Path.home() / ".cache")) / "Jarvis"
+    if sys.platform == "darwin" and not xdg:
+        return Path.home() / "Library" / "Caches" / "Jarvis"
+    return (Path(xdg) if xdg else (Path.home() / ".cache")) / "jarvis"
 
 
 def world_cache_dir() -> Path:

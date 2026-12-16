@@ -12,7 +12,7 @@ from urllib.parse import quote_plus
 try:
     import pyautogui
     _PYAUTOGUI = True
-except ImportError:
+except Exception:
     _PYAUTOGUI = False
 
 try:
@@ -64,7 +64,9 @@ def _open_url(url: str) -> None:
         if is_mac():
             subprocess.Popen(["open", url])
         elif is_linux():
-            subprocess.Popen(["xdg-open", url])
+            xdg = shutil.which("xdg-open")
+            if xdg:
+                subprocess.Popen([xdg, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             subprocess.Popen(["cmd", "/c", "start", "", url], shell=False)
     except Exception as e:

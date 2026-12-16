@@ -227,21 +227,56 @@ def resolve_music_url(query_or_url: str, *, timeout: float = 8.0) -> tuple[Optio
 
 
 def _set_windows_volume_scalar(level: float) -> bool:
-    """Set Windows master volume scalar (0.0..1.0) across pycaw versions."""
-    try:
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-        clamped = max(0.0, min(1.0, float(level)))
-        speakers = AudioUtilities.GetSpeakers()
-        endpoint = getattr(speakers, "EndpointVolume", None)
-        if endpoint is None and hasattr(speakers, "Activate"):
-            from comtypes import CLSCTX_ALL
-            iface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            endpoint = iface.QueryInterface(IAudioEndpointVolume)
-        if endpoint is not None:
-            endpoint.SetMasterVolumeLevelScalar(clamped, None)
-            return True
-    except Exception:
-        pass
+    """Set master volume scalar (0.0..1.0): pycaw on Windows, wpctl/pactl on Linux."""
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    clamped = max(0.0, min(1.0, float(level)))
+    if sys.platform == "win32":
+        try:
+            from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+            speakers = AudioUtilities.GetSpeakers()
+            endpoint = getattr(speakers, "EndpointVolume", None)
+            if endpoint is None and hasattr(speakers, "Activate"):
+                from comtypes import CLSCTX_ALL
+                iface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+                endpoint = iface.QueryInterface(IAudioEndpointVolume)
+            if endpoint is not None:
+                endpoint.SetMasterVolumeLevelScalar(clamped, None)
+                return True
+        except Exception:
+            pass
+        return False
+
+    wpctl = shutil.which("wpctl")
+    if wpctl:
+        try:
+            r = subprocess.run(
+                [wpctl, "set-volume", "@DEFAULT_AUDIO_SINK@", f"{clamped:.2f}"],
+                capture_output=True,
+                timeout=3,
+                check=False,
+            )
+            if r.returncode == 0:
+                return True
+        except Exception:
+            pass
+
+    pactl = shutil.which("pactl")
+    if pactl:
+        try:
+            pct = f"{round(clamped * 100)}%"
+            r = subprocess.run(
+                [pactl, "set-sink-volume", "@DEFAULT_SINK@", pct],
+                capture_output=True,
+                timeout=3,
+                check=False,
+            )
+            return r.returncode == 0
+        except Exception:
+            pass
     return False
 
 
