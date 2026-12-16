@@ -765,6 +765,7 @@ class JarvisLive:
                 builtin=self._routine_builtin,
                 log=self.ui.write_log,
             ))
+            self._sync_itinerario_routines_bg()
         except Exception as e:
             _log_info(f"[Routines] unavailable, using the fixed schedules: {e}")
 
@@ -1032,9 +1033,55 @@ class JarvisLive:
             coro = self._routine_checkin(options)
         elif name == "news_watch":
             coro = self._routine_news_watch()
+        elif name == "wakeup_alarm":
+            coro = self._routine_wakeup_alarm(options)
         else:
             raise ValueError(f"unknown built-in routine '{name}'")
         asyncio.run_coroutine_threadsafe(coro, loop)
+
+    def _sync_itinerario_routines_bg(self) -> None:
+        """Sync wakeup routine and today's Itinerario alarms into RoutineEngine off-thread."""
+        eng = self._routines
+        if eng is None:
+            return
+
+        def _worker():
+            try:
+                from plugins import _itinerario_wakeup as _wk
+                _wk.sync_wakeup_routine(eng)
+            except Exception:
+                pass
+            try:
+                if self._plugin_registry.has("itinerario"):
+                    from memory.config_manager import get_plugin_enabled
+                    if get_plugin_enabled("itinerario"):
+                        from plugins import _itinerario_client as _ic
+                        st, _err = _ic.fetch_state(timeout=2.5, allow_cache=True)
+                        if st:
+                            _ic.sync_routines_from_state(eng, st)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="itinerario-sync").start()
+
+    async def _routine_wakeup_alarm(self, options: dict) -> None:
+        """Fire wakeup music + progressive volume + Morning Briefing once per day."""
+        try:
+            from plugins import _itinerario_wakeup as _wk
+            if not _wk.mark_wakeup_fired_today():
+                return
+            cfg = _wk.get_wakeup_config()
+            query = cfg.get("wakeup_music_query") or ""
+            if query:
+                _wk.trigger_wakeup_music(
+                    query,
+                    progressive_volume=bool(cfg.get("wakeup_progressive_volume", True)),
+                )
+        except Exception as exc:
+            _log_info(f"[Wakeup] music trigger error: {exc}")
+        opts = dict(options or {})
+        opts["_from_wakeup"] = True
+        await self._send_startup_briefing(opts)
 
     async def _routine_checkin(self, options: dict) -> None:
         """The proactive check-in, when the routine says the moment has come."""
@@ -2318,6 +2365,15 @@ class JarvisLive:
                     shown on the UI content panel. Waits for turn_complete event
                     instead of a fixed sleep so there is no unnecessary gap.
         """
+        options = options or {}
+        if not options.get("_from_wakeup"):
+            try:
+                from plugins import _itinerario_wakeup as _wk
+                if _wk.should_suppress_boot_briefing():
+                    _log_info("[JARVIS] Morning briefing deferred until wakeup_time.")
+                    return
+            except Exception:
+                pass
         memory   = load_memory()
         identity = memory.get("identity", {})
 

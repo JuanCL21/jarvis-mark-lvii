@@ -184,3 +184,99 @@ def test_sync_routines_from_state_no_duplicates_and_prunes_stale(tmp_path):
     )
     assert client.sync_routines_from_state(eng, st2) == 0
     assert [r for r in eng.list() if r.get("source", "").startswith("itinerario:")] == []
+
+
+# ── Wakeup Alarm tests (Step 2/5) ─────────────────────────────────────────────
+
+def test_wakeup_suppresses_boot_briefing_before_wakeup_time():
+    from plugins import _itinerario_wakeup as wk
+
+    cfg = {
+        "wakeup_enabled": True,
+        "wakeup_time": "06:30",
+        "wakeup_days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        "wakeup_suppress_boot_briefing": True,
+        "wakeup_last_fired_date": "",
+    }
+    # BIOS boots PC at 06:00 -> suppress boot briefing
+    assert wk.should_suppress_boot_briefing(datetime(2026, 12, 16, 6, 0), cfg=cfg) is True
+    # At or after 06:30 -> do not suppress
+    assert wk.should_suppress_boot_briefing(datetime(2026, 12, 16, 6, 30), cfg=cfg) is False
+    # If already fired today -> do not suppress
+    cfg_fired = {**cfg, "wakeup_last_fired_date": "2026-12-16"}
+    assert wk.should_suppress_boot_briefing(datetime(2026, 12, 16, 6, 15), cfg=cfg_fired) is False
+    # If disabled -> do not suppress
+    cfg_off = {**cfg, "wakeup_enabled": False}
+    assert wk.should_suppress_boot_briefing(datetime(2026, 12, 16, 6, 0), cfg=cfg_off) is False
+
+
+def test_wakeup_routine_sync_and_once_per_day_guard(tmp_path, monkeypatch):
+    from plugins import _itinerario_wakeup as wk
+
+    store = {}
+    monkeypatch.setattr(wk, "_read_profile_dict", lambda: dict(store))
+    monkeypatch.setattr(wk, "_write_profile_fields", lambda f: store.update(f))
+
+    class _DummyHost:
+        def ready(self): return False
+        def idle_seconds(self): return 0.0
+        def say(self, _t): pass
+        def prompt(self, _t): pass
+        def builtin(self, _n, _o): pass
+        def log(self, _t): pass
+
+    eng = RoutineEngine(tmp_path / "routines.json", _DummyHost(), autostart=False)
+    cfg = wk.save_wakeup_config(
+        {"wakeup_enabled": True, "wakeup_time": "06:45", "wakeup_music_query": "Billie Jean"},
+        sync_engine=False,
+    )
+    assert wk.sync_wakeup_routine(eng, cfg) is True
+    r = eng.find_builtin("wakeup_alarm")
+    assert r is not None and r["enabled"] is True and r["trigger"]["rule"]["time"] == "06:45"
+
+    # Once-per-day guard
+    now = datetime(2026, 12, 16, 6, 45)
+    assert wk.mark_wakeup_fired_today(now) is True
+    assert wk.mark_wakeup_fired_today(now) is False
+
+
+def test_wakeup_music_resolution_direct_url_and_ytdlp_mock(monkeypatch):
+    import sys
+    import types
+    from plugins import _itinerario_wakeup as wk
+
+    direct = "https://music.youtube.com/watch?v=Zi_XLOBDo_Y"
+    url, err = wk.resolve_music_url(direct)
+    assert url == direct and err == ""
+
+    fake_ydl_mod = types.ModuleType("yt_dlp")
+
+    class _FakeYDL:
+        def __init__(self, _opts): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def extract_info(self, q, download=False):
+            assert q == "ytsearch1:Billie Jean" and download is False
+            return {"entries": [{"webpage_url": "https://www.youtube.com/watch?v=Zi_XLOBDo_Y", "title": "Billie Jean"}]}
+
+    fake_ydl_mod.YoutubeDL = _FakeYDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake_ydl_mod)
+
+    resolved, title = wk.resolve_music_url("Billie Jean")
+    assert resolved == "https://www.youtube.com/watch?v=Zi_XLOBDo_Y"
+    assert title == "Billie Jean"
+
+
+def test_wakeup_progressive_volume_ramp():
+    from plugins import _itinerario_wakeup as wk
+
+    levels = []
+    ok = wk.ramp_system_volume(
+        start=0.25,
+        end=0.70,
+        duration_s=0.0,
+        steps=5,
+        set_volume_fn=lambda lvl: (levels.append(round(lvl, 2)) or True),
+    )
+    assert ok is True
+    assert levels[0] == 0.25 and levels[-1] == 0.70 and len(levels) == 6
