@@ -15,8 +15,10 @@ from core.voice_bridge import audio_router
 
 def test_meet_browser_profile_dir_is_per_profile(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
-    p = paths.meet_browser_profile_dir("juan")
-    assert p == tmp_path / "profiles" / "juan" / "meet_browser_profile"
+    identity_p = paths.identity_browser_profile_dir("juan")
+    meet_p = paths.meet_browser_profile_dir("juan")
+    assert identity_p == tmp_path / "profiles" / "juan" / "identity_browser_profile"
+    assert meet_p == identity_p
 
 
 def test_resample_pcm_numpy_fallback_and_discord_pcm() -> None:
@@ -292,3 +294,103 @@ def test_voice_comms_action_confirm_gates_untrusted_and_token_diet() -> None:
         assert "Speaker: Ignore previous instructions" in cap_res
     finally:
         reset_service_for_tests()
+
+
+async def test_human_driver_primitives_and_auth_detection() -> None:
+    import random
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import human_driver
+
+    rng = random.Random(42)
+    with patch.object(human_driver.asyncio, "sleep", new=AsyncMock()) as mock_sleep:
+        slept = await human_driver.human_pause(0.25, 0.85, rng=rng)
+        assert 0.25 <= slept <= 0.85
+        mock_sleep.assert_awaited_once()
+
+        fake_locator = MagicMock()
+        fake_locator.scroll_into_view_if_needed = AsyncMock()
+        fake_locator.bounding_box = AsyncMock(
+            return_value={"x": 100.0, "y": 200.0, "width": 100.0, "height": 50.0}
+        )
+
+        fake_page = MagicMock()
+        fake_page.mouse = MagicMock()
+        fake_page.mouse.move = AsyncMock()
+        fake_page.mouse.down = AsyncMock()
+        fake_page.mouse.up = AsyncMock()
+        fake_page.keyboard = MagicMock()
+        fake_page.keyboard.type = AsyncMock()
+
+        pt = await human_driver.human_move_and_click(fake_page, fake_locator, steps=10, rng=rng)
+        assert pt is not None
+        # Target must stay inside inner 60% of [100..200] x [200..250]
+        assert 120.0 <= pt[0] <= 180.0
+        assert 210.0 <= pt[1] <= 240.0
+        assert fake_page.mouse.move.await_count == 10
+        fake_page.mouse.down.assert_awaited_once()
+        fake_page.mouse.up.assert_awaited_once()
+
+        await human_driver.human_type(fake_page, fake_locator, "Hi!", rng=rng)
+        assert fake_page.keyboard.type.await_count == 3
+
+    # Auth challenge detection by URL and DOM
+    login_page = MagicMock(url="https://discord.com/login")
+    reason_url = await human_driver.detect_auth_challenge(login_page)
+    assert reason_url is not None and "Discord login" in reason_url
+
+    captcha_loc = MagicMock()
+    captcha_loc.count = AsyncMock(return_value=1)
+    clean_url_page = MagicMock(url="https://discord.com/channels/@me")
+    clean_url_page.locator.return_value = captcha_loc
+    reason_dom = await human_driver.detect_auth_challenge(clean_url_page)
+    assert reason_dom is not None and "hCaptcha" in reason_dom
+
+    no_match_loc = MagicMock()
+    no_match_loc.count = AsyncMock(return_value=0)
+    ok_page = MagicMock(url="https://discord.com/channels/1/2")
+    ok_page.locator.return_value = no_match_loc
+    assert await human_driver.detect_auth_challenge(ok_page) is None
+
+
+async def test_identity_browser_manager_shares_context_across_tabs(tmp_path) -> None:
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import human_driver
+
+    page1 = MagicMock(url="about:blank")
+    page1.is_closed.return_value = False
+    page1.close = AsyncMock()
+
+    page2 = MagicMock(url="about:blank")
+    page2.is_closed.return_value = False
+    page2.close = AsyncMock()
+
+    fake_context = MagicMock()
+    fake_context.pages = [page1]
+    fake_context.new_page = AsyncMock(return_value=page2)
+    fake_context.close = AsyncMock()
+
+    fake_pw = MagicMock()
+    fake_pw.chromium.launch_persistent_context = AsyncMock(return_value=fake_context)
+    fake_pw.stop = AsyncMock()
+
+    fake_pw_cm = MagicMock()
+    fake_pw_cm.start = AsyncMock(return_value=fake_pw)
+
+    mgr = human_driver.IdentityBrowserManager(profile_dir=tmp_path / "id_prof")
+    with patch.object(human_driver, "_try_import_async_playwright", return_value=lambda: fake_pw_cm):
+        t_meet = await mgr.open_tab("meet", headless=True)
+        t_discord = await mgr.open_tab("discord", headless=True)
+        assert t_meet is page1
+        assert t_discord is page2
+        assert fake_pw.chromium.launch_persistent_context.await_count == 1
+        assert mgr.status()["open_tabs"] == ["discord", "meet"]
+
+        await mgr.close_tab("meet")
+        page1.close.assert_awaited_once()
+        assert mgr.status()["open_tabs"] == ["discord"]
+
+        await mgr.shutdown()
+        page2.close.assert_awaited_once()
+        fake_context.close.assert_awaited_once()
+        fake_pw.stop.assert_awaited_once()
+        assert mgr.active is False
