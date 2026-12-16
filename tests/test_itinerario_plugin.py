@@ -165,20 +165,23 @@ def test_non_destructive_command_executes_directly():
     assert "Actividad programada" in res
 
 
-def test_graceful_degradation_on_timeout_or_unreachable():
+def test_graceful_degradation_on_timeout_or_unreachable(tmp_path):
     def _raise_timeout(_req):
         raise httpx.ConnectTimeout("timed out")
 
     transport = httpx.MockTransport(_raise_timeout)
-    with patch.object(
-        client,
-        "load_config",
-        return_value={
-            "base_url": "http://127.0.0.1:3456",
-            "include_in_briefing": True,
-            "cloud_url": "",
-            "cloud_secret": "",
-        },
+    with (
+        patch.object(
+            client,
+            "load_config",
+            return_value={
+                "base_url": "http://127.0.0.1:3456",
+                "include_in_briefing": True,
+                "cloud_url": "",
+                "cloud_secret": "",
+            },
+        ),
+        patch.object(client, "_cache_path", return_value=tmp_path / "empty_cache.json"),
     ):
         assert plugin.get_briefing_summary(timeout=0.5, transport=transport) == ""
 
