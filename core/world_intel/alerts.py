@@ -335,6 +335,8 @@ class AlertDedupStore:
 
 def send_toast(title: str, msg: str) -> bool:
     """Show a desktop toast notification (winotify on Windows, notify-send on Linux)."""
+    import sys
+
     if sys.platform == "win32":
         try:
             from winotify import Notification
