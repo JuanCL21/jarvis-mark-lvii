@@ -2,10 +2,11 @@
 
 Usage (from repo root):
     .venv\\Scripts\\python.exe scripts/test_voice_modes.py --check
+    .venv\\Scripts\\python.exe scripts/test_voice_modes.py --login
     .venv\\Scripts\\python.exe scripts/test_voice_modes.py --test-human-driver
     .venv\\Scripts\\python.exe scripts/test_voice_modes.py --test-discord-bot <channel_id>
-    .venv\\Scripts\\python.exe scripts/test_voice_modes.py --test-discord-web <url>
-    .venv\\Scripts\\python.exe scripts/test_voice_modes.py --test-meet <url>
+    .venv\\Scripts\\python.exe scripts/test_voice_modes.py --test-discord-web <url> --hold 30
+    .venv\\Scripts\\python.exe scripts/test_voice_modes.py --test-meet <url> --hold 0
 """
 
 from __future__ import annotations
@@ -123,7 +124,29 @@ document.getElementById('btn').addEventListener('click', () => {
         await mgr.shutdown()
 
 
-async def _smoke_discord_bot(channel_id: int) -> int:
+async def _wait_hold(hold_seconds: int) -> None:
+    if hold_seconds <= 0:
+        await asyncio.to_thread(input, "Presiona ENTER para salir de la llamada...")
+    else:
+        await asyncio.sleep(float(hold_seconds))
+
+
+async def _interactive_login() -> int:
+    """Open persistent browser at Google and Discord login pages for manual one-time sign-in."""
+    mgr = human_driver.IdentityBrowserManager()
+    try:
+        g_page = await mgr.open_tab("google_login", headless=False)
+        await g_page.goto("https://accounts.google.com", wait_until="domcontentloaded")
+        d_page = await mgr.open_tab("discord_login", headless=False)
+        await d_page.goto("https://discord.com/login", wait_until="domcontentloaded")
+        print(f"[login] Browser={mgr.launched_browser} profile={mgr.profile_dir}")
+        await asyncio.to_thread(input, "Presiona ENTER cuando termines de iniciar sesión...")
+        return 0
+    finally:
+        await mgr.shutdown()
+
+
+async def _smoke_discord_bot(channel_id: int, *, hold: int = 2) -> int:
     adapter = discord_bot.DiscordVoiceAdapter()
     t0 = time.perf_counter()
     try:
@@ -134,13 +157,13 @@ async def _smoke_discord_bot(channel_id: int) -> int:
             f"dave_e2ee={res.get('dave_e2ee')} audio_route=discord-opus-48k "
             f"latency_ms={latency_ms:.1f}"
         )
-        await asyncio.sleep(2.0)
+        await _wait_hold(hold)
         return 0
     finally:
         await adapter.close()
 
 
-async def _smoke_discord_web(url: str) -> int:
+async def _smoke_discord_web(url: str, *, hold: int = 2) -> int:
     mgr = human_driver.IdentityBrowserManager()
     adapter = discord_web.DiscordWebAdapter(browser_manager=mgr)
     mic_idx = audio_router.find_virtual_mic_device()
@@ -154,14 +177,14 @@ async def _smoke_discord_web(url: str) -> int:
             f"[discord-web] active={res.get('active')} joined_clicked={res.get('joined_clicked')} "
             f"auth={auth} audio_route={route} latency_ms={latency_ms:.1f}"
         )
-        await asyncio.sleep(2.0)
+        await _wait_hold(hold)
         return 0
     finally:
         await adapter.leave_channel()
         await mgr.shutdown()
 
 
-async def _smoke_meet(url: str) -> int:
+async def _smoke_meet(url: str, *, hold: int = 2) -> int:
     mgr = human_driver.IdentityBrowserManager()
     adapter = meet_client.GoogleMeetAdapter(browser_manager=mgr)
     mic_idx = audio_router.find_virtual_mic_device()
@@ -175,7 +198,7 @@ async def _smoke_meet(url: str) -> int:
             f"[google-meet] active={res.get('active')} joined_clicked={res.get('joined_clicked')} "
             f"auth={auth} audio_route={route} latency_ms={latency_ms:.1f}"
         )
-        await asyncio.sleep(2.0)
+        await _wait_hold(hold)
         return 0
     finally:
         await adapter.leave()
@@ -185,15 +208,24 @@ async def _smoke_meet(url: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="JARVIS voice_comms diagnostic & comparison harness.")
     parser.add_argument("--check", action="store_true", help="Verify deps, tokens, VB-Cable, and profile path.")
+    parser.add_argument("--login", action="store_true", help="Open persistent browser for manual Google & Discord login.")
     parser.add_argument("--test-human-driver", action="store_true", help="Run 5s local Bézier & typing demo.")
     parser.add_argument("--test-discord-bot", type=int, metavar="CHANNEL_ID", help="Live smoke test for Discord Bot.")
     parser.add_argument("--test-discord-web", type=str, metavar="URL", help="Live smoke test for Discord Web.")
     parser.add_argument("--test-meet", type=str, metavar="URL", help="Live smoke test for Google Meet.")
+    parser.add_argument(
+        "--hold",
+        type=int,
+        default=2,
+        metavar="SECONDS",
+        help="Seconds to keep call open during live tests (0 = wait for ENTER). Default: 2.",
+    )
     args = parser.parse_args(argv)
 
     if not any(
         [
             args.check,
+            args.login,
             args.test_human_driver,
             args.test_discord_bot is not None,
             args.test_discord_web,
@@ -206,14 +238,16 @@ def main(argv: list[str] | None = None) -> int:
     rc = 0
     if args.check:
         rc |= run_check()
+    if args.login:
+        rc |= asyncio.run(_interactive_login())
     if args.test_human_driver:
         rc |= asyncio.run(_demo_human_driver())
     if args.test_discord_bot is not None:
-        rc |= asyncio.run(_smoke_discord_bot(args.test_discord_bot))
+        rc |= asyncio.run(_smoke_discord_bot(args.test_discord_bot, hold=args.hold))
     if args.test_discord_web:
-        rc |= asyncio.run(_smoke_discord_web(args.test_discord_web))
+        rc |= asyncio.run(_smoke_discord_web(args.test_discord_web, hold=args.hold))
     if args.test_meet:
-        rc |= asyncio.run(_smoke_meet(args.test_meet))
+        rc |= asyncio.run(_smoke_meet(args.test_meet, hold=args.hold))
     return rc
 
 

@@ -617,3 +617,39 @@ async def test_identity_browser_fallback_chain_and_no_sandbox_guard(tmp_path) ->
 
     assert "--autoplay-policy=no-user-gesture-required" in human_driver._DEFAULT_LAUNCH_ARGS
     assert "--autoplay-policy=no-user-gesture-allowed" not in human_driver._DEFAULT_LAUNCH_ARGS
+
+
+async def test_detect_auth_challenge_discord_invite_and_meet_guest() -> None:
+    from unittest.mock import AsyncMock
+    from core.voice_bridge import human_driver
+
+    def _make_page(url: str, matching_substr: str):
+        page = MagicMock(url=url)
+
+        def _loc(selector: str):
+            m = MagicMock()
+            m.count = AsyncMock(return_value=1 if matching_substr in selector else 0)
+            return m
+
+        page.locator.side_effect = _loc
+        return page
+
+    # Discord invite login wall
+    p_inv = _make_page("https://discord.com/invite/abc123", "Inicia sesión")
+    r_inv = await human_driver.detect_auth_challenge(p_inv)
+    assert r_inv is not None and "Discord invite" in r_inv
+
+    # Discord Continue in Browser / Already have an account
+    p_guest = _make_page("https://discord.com/channels/1/2", "Continue in Browser")
+    r_guest = await human_driver.detect_auth_challenge(p_guest)
+    assert r_guest is not None and "Discord guest" in r_guest
+
+    # Meet guest name prompt
+    p_meet_name = _make_page("https://meet.google.com/abc-defg-hij", "¿Cómo te llamas?")
+    r_meet_name = await human_driver.detect_auth_challenge(p_meet_name)
+    assert r_meet_name is not None and "Meet guest" in r_meet_name
+
+    # Meet Sign in button
+    p_meet_signin = _make_page("https://meet.google.com/abc-defg-hij", 'a:has-text("Sign in")')
+    r_meet_signin = await human_driver.detect_auth_challenge(p_meet_signin)
+    assert r_meet_signin is not None and "Google Meet sign-in" in r_meet_signin

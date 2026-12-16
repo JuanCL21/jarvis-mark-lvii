@@ -56,6 +56,33 @@ _AUTH_DOM_SELECTORS: tuple[tuple[str, str], ...] = (
         'form input[type="password"]',
         "Login password prompt detected",
     ),
+    (
+        'text="¿Ya tienes una cuenta?", text="Already have an account?", '
+        'button:has-text("Continue in Browser"), a:has-text("Continue in Browser")',
+        "Discord guest/login wall detected",
+    ),
+    (
+        'input[placeholder*="¿Cómo te llamas?" i], input[placeholder*="What\'s your name?" i], '
+        'input[aria-label*="¿Cómo te llamas?" i], input[aria-label*="Your name" i]',
+        "Google Meet guest prompt detected (sign-in required)",
+    ),
+)
+
+_DISCORD_INVITE_DOM_SELECTORS: tuple[tuple[str, str], ...] = (
+    (
+        'button:has-text("Inicia sesión"), a:has-text("Inicia sesión"), '
+        'button:has-text("Iniciar sesión"), a:has-text("Iniciar sesión"), '
+        'button:has-text("Log In"), a:has-text("Log In")',
+        "Discord invite login required",
+    ),
+)
+
+_MEET_SIGNIN_DOM_SELECTORS: tuple[tuple[str, str], ...] = (
+    (
+        'a:has-text("Sign in"), button:has-text("Sign in"), '
+        'a:has-text("Iniciar sesión"), button:has-text("Iniciar sesión")',
+        "Google Meet sign-in required",
+    ),
 )
 
 
@@ -251,6 +278,25 @@ async def detect_auth_challenge(page: Any) -> str | None:
                 return reason
         except Exception:
             continue
+
+    if "discord.com/invite" in raw_url or "discord.gg/" in raw_url:
+        for selector, reason in _DISCORD_INVITE_DOM_SELECTORS:
+            try:
+                loc = locator_fn(selector)
+                if await loc.count() > 0:
+                    return reason
+            except Exception:
+                continue
+
+    if "meet.google.com" in raw_url:
+        for selector, reason in _MEET_SIGNIN_DOM_SELECTORS:
+            try:
+                loc = locator_fn(selector)
+                if await loc.count() > 0:
+                    return reason
+            except Exception:
+                continue
+
     return None
 
 
