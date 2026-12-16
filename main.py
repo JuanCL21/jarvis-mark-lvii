@@ -2296,6 +2296,19 @@ class JarvisLive:
 
     # ── Morning briefing ────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _fetch_itinerario_briefing_sync(timeout: float = 2.5) -> str:
+        """Best-effort schedule summary from the optional itinerario plugin."""
+        try:
+            from memory.config_manager import get_plugin_enabled
+            if not get_plugin_enabled("itinerario"):
+                return ""
+            mod = sys.modules.get("plugins.itinerario")
+            fn = getattr(mod, "get_briefing_summary", None)
+            return str(fn(timeout=timeout) or "").strip() if callable(fn) else ""
+        except Exception:
+            return ""
+
     async def _send_startup_briefing(self, options: dict | None = None) -> None:
         """
         Two-phase briefing optimized for speed:
@@ -2324,10 +2337,14 @@ class JarvisLive:
         topic     = str(options.get("news_topic") or "").strip() or "top world news today"
         extra     = str(options.get("extra") or "").strip()
 
-        # Start fetching news immediately — runs in parallel while phase 1 plays
+        # Start fetching news and optional Itinerario summary in parallel while phase 1 plays
         loop = asyncio.get_event_loop()
         news_future = (loop.run_in_executor(None, _fetch_news_sync, topic)
                        if want_news else None)
+        itin_future = (
+            loop.run_in_executor(None, self._fetch_itinerario_briefing_sync)
+            if self._plugin_registry.has("itinerario") else None
+        )
 
         await asyncio.sleep(0.3)
         if not self.session:
@@ -2370,7 +2387,7 @@ class JarvisLive:
             turn_complete=True,
         )
         _log_info("[JARVIS] Briefing phase 1 (greeting) sent.")
-        if not want_news and not extra:
+        if not want_news and not extra and itin_future is None:
             return
 
         # ── Phase 2: fire as soon as Phase 1 audio is done ───────────────────
@@ -2383,6 +2400,7 @@ class JarvisLive:
                 # Wait for news fetch (already running) and Phase 1 turn-complete
                 # in parallel — whichever takes longer determines the wait time
                 news_done   = asyncio.wrap_future(news_future) if news_future else None
+                itin_done   = asyncio.wrap_future(itin_future) if itin_future else None
                 turn_waited = False
                 if self._turn_done_event:
                     try:
@@ -2408,38 +2426,66 @@ class JarvisLive:
                         self.ui.write_log(f"SYS: News fetch timed out/failed: {e!r}")
                         news_text = ""
 
+                itin_text = ""
+                if itin_done is not None:
+                    try:
+                        itin_text = await asyncio.wait_for(itin_done, timeout=3.0)
+                    except Exception:
+                        itin_text = ""
+
                 if not self.session:
+                    return
+
+                if not want_news and not extra and not itin_text:
                     return
 
                 extra_clause = (f"\n\nThen also do this, which the user asked to be part of "
                                 f"their briefing: {extra} — you may use tools for it."
                                 if extra else "")
+                itin_clause = (
+                    "\n\nToday's schedule from Itinerario (summarise the upcoming blocks "
+                    "and pending alarms in 1-2 short sentences):\n"
+                    f"{outcome.untrusted('itinerario', itin_text)}"
+                    if itin_text else ""
+                )
                 no_tools = "" if extra else " Do not call any tools."
 
                 failed = (not news_text) or news_text.startswith(
                     ("No news found", "Search failed", "Please provide")
                 )
                 if not want_news:
-                    p2 = (f"[BRIEFING] The user asked for this to be part of their briefing: "
-                          f"{extra} — do it now, using tools if it needs them.{lang_str}")
+                    if itin_text:
+                        self.ui.show_content("ITINERARIO", itin_text)
+                    p2 = (
+                        f"[BRIEFING]{itin_clause}"
+                        + (f"\n\nThe user asked for this to be part of their briefing: "
+                           f"{extra} — do it now, using tools if it needs them." if extra else "")
+                        + f"{no_tools}{lang_str}"
+                    )
                 elif not failed:
                     # Show on UI content panel immediately
                     default_topic = topic == "top world news today"
+                    panel_body = (
+                        f"{news_text}\n\n── ITINERARIO ──\n{itin_text}"
+                        if itin_text else news_text
+                    )
                     self.ui.show_content("NEWS — top world news today" if default_topic else "NEWS",
-                                         news_text)
+                                         panel_body)
 
                     p2 = (
                         f"[BRIEFING] Here are today's news headlines ({topic}):\n{news_text}\n\n"
                         "Pick ONE headline, summarise it in one sentence, then say the full list "
-                        f"is displayed on screen.{no_tools}{extra_clause}{lang_str}"
+                        f"is displayed on screen.{itin_clause}{no_tools}{extra_clause}{lang_str}"
                     )
                 else:
                     self.ui.write_log(
                         f"SYS: News unavailable — backend returned: {news_text[:120]!r}"
                     )
+                    if itin_text:
+                        self.ui.show_content("ITINERARIO", itin_text)
                     p2 = (
                         "News headlines could not be fetched right now. "
-                        f"Let the user know briefly.{extra_clause}{lang_str}"
+                        f"Let the user know briefly.{itin_clause}{extra_clause}{lang_str}"
                     )
 
                 await self.session.send_client_content(
