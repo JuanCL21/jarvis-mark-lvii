@@ -228,7 +228,24 @@ _LINUX_TERMINALS = [
 ]
 
 
-def _launch_linux(app_name: str) -> bool:
+def _launch_linux(app_name: str, *, internal_caller: str | None = None) -> bool:
+    allowed, reason = _is_uri_allowed(app_name, internal_caller=internal_caller)
+    if not allowed:
+        print(f"[open_app] {reason} ({app_name!r})")
+        return False
+
+    scheme = _detect_uri_scheme(app_name)
+    if scheme is not None:
+        xdg = shutil.which("xdg-open")
+        if not xdg:
+            return False
+        try:
+            subprocess.Popen([xdg, app_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except Exception as exc:
+            print(f"[open_app] xdg-open failed for {app_name!r}: {exc}")
+            return False
+
     # "terminal" means whichever one this distribution actually ships.
     if app_name in ("x-terminal-emulator", "gnome-terminal", "terminal"):
         for term in _LINUX_TERMINALS:

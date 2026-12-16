@@ -66,7 +66,7 @@ import sounddevice as sd
 import numpy as np
 from google import genai
 from google.genai import types
-from ui import JarvisUI
+from ui import HeadlessUI, JarvisUI, is_headless_requested
 from memory.memory_manager import (
     load_memory, update_memory, format_memory_for_prompt,
     save_session_summary, pop_last_session,
@@ -765,6 +765,7 @@ class JarvisLive:
                 builtin=self._routine_builtin,
                 log=self.ui.write_log,
             ))
+            self._sync_itinerario_routines_bg()
         except Exception as e:
             _log_info(f"[Routines] unavailable, using the fixed schedules: {e}")
 
@@ -1032,9 +1033,55 @@ class JarvisLive:
             coro = self._routine_checkin(options)
         elif name == "news_watch":
             coro = self._routine_news_watch()
+        elif name == "wakeup_alarm":
+            coro = self._routine_wakeup_alarm(options)
         else:
             raise ValueError(f"unknown built-in routine '{name}'")
         asyncio.run_coroutine_threadsafe(coro, loop)
+
+    def _sync_itinerario_routines_bg(self) -> None:
+        """Sync wakeup routine and today's Itinerario alarms into RoutineEngine off-thread."""
+        eng = self._routines
+        if eng is None:
+            return
+
+        def _worker():
+            try:
+                from plugins import _itinerario_wakeup as _wk
+                _wk.sync_wakeup_routine(eng)
+            except Exception:
+                pass
+            try:
+                if self._plugin_registry.has("itinerario"):
+                    from memory.config_manager import get_plugin_enabled
+                    if get_plugin_enabled("itinerario"):
+                        from plugins import _itinerario_client as _ic
+                        st, _err = _ic.fetch_state(timeout=2.5, allow_cache=True)
+                        if st:
+                            _ic.sync_routines_from_state(eng, st)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="itinerario-sync").start()
+
+    async def _routine_wakeup_alarm(self, options: dict) -> None:
+        """Fire wakeup music + progressive volume + Morning Briefing once per day."""
+        try:
+            from plugins import _itinerario_wakeup as _wk
+            if not _wk.mark_wakeup_fired_today():
+                return
+            cfg = _wk.get_wakeup_config()
+            query = cfg.get("wakeup_music_query") or ""
+            if query:
+                _wk.trigger_wakeup_music(
+                    query,
+                    progressive_volume=bool(cfg.get("wakeup_progressive_volume", True)),
+                )
+        except Exception as exc:
+            _log_info(f"[Wakeup] music trigger error: {exc}")
+        opts = dict(options or {})
+        opts["_from_wakeup"] = True
+        await self._send_startup_briefing(opts)
 
     async def _routine_checkin(self, options: dict) -> None:
         """The proactive check-in, when the routine says the moment has come."""
@@ -2296,6 +2343,19 @@ class JarvisLive:
 
     # ── Morning briefing ────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _fetch_itinerario_briefing_sync(timeout: float = 2.5) -> str:
+        """Best-effort schedule summary from the optional itinerario plugin."""
+        try:
+            from memory.config_manager import get_plugin_enabled
+            if not get_plugin_enabled("itinerario"):
+                return ""
+            mod = sys.modules.get("plugins.itinerario")
+            fn = getattr(mod, "get_briefing_summary", None)
+            return str(fn(timeout=timeout) or "").strip() if callable(fn) else ""
+        except Exception:
+            return ""
+
     async def _send_startup_briefing(self, options: dict | None = None) -> None:
         """
         Two-phase briefing optimized for speed:
@@ -2305,6 +2365,15 @@ class JarvisLive:
                     shown on the UI content panel. Waits for turn_complete event
                     instead of a fixed sleep so there is no unnecessary gap.
         """
+        options = options or {}
+        if not options.get("_from_wakeup"):
+            try:
+                from plugins import _itinerario_wakeup as _wk
+                if _wk.should_suppress_boot_briefing():
+                    _log_info("[JARVIS] Morning briefing deferred until wakeup_time.")
+                    return
+            except Exception:
+                pass
         memory   = load_memory()
         identity = memory.get("identity", {})
 
@@ -2324,10 +2393,14 @@ class JarvisLive:
         topic     = str(options.get("news_topic") or "").strip() or "top world news today"
         extra     = str(options.get("extra") or "").strip()
 
-        # Start fetching news immediately — runs in parallel while phase 1 plays
+        # Start fetching news and optional Itinerario summary in parallel while phase 1 plays
         loop = asyncio.get_event_loop()
         news_future = (loop.run_in_executor(None, _fetch_news_sync, topic)
                        if want_news else None)
+        itin_future = (
+            loop.run_in_executor(None, self._fetch_itinerario_briefing_sync)
+            if self._plugin_registry.has("itinerario") else None
+        )
 
         await asyncio.sleep(0.3)
         if not self.session:
@@ -2370,7 +2443,7 @@ class JarvisLive:
             turn_complete=True,
         )
         _log_info("[JARVIS] Briefing phase 1 (greeting) sent.")
-        if not want_news and not extra:
+        if not want_news and not extra and itin_future is None:
             return
 
         # ── Phase 2: fire as soon as Phase 1 audio is done ───────────────────
@@ -2383,6 +2456,7 @@ class JarvisLive:
                 # Wait for news fetch (already running) and Phase 1 turn-complete
                 # in parallel — whichever takes longer determines the wait time
                 news_done   = asyncio.wrap_future(news_future) if news_future else None
+                itin_done   = asyncio.wrap_future(itin_future) if itin_future else None
                 turn_waited = False
                 if self._turn_done_event:
                     try:
@@ -2408,38 +2482,66 @@ class JarvisLive:
                         self.ui.write_log(f"SYS: News fetch timed out/failed: {e!r}")
                         news_text = ""
 
+                itin_text = ""
+                if itin_done is not None:
+                    try:
+                        itin_text = await asyncio.wait_for(itin_done, timeout=3.0)
+                    except Exception:
+                        itin_text = ""
+
                 if not self.session:
+                    return
+
+                if not want_news and not extra and not itin_text:
                     return
 
                 extra_clause = (f"\n\nThen also do this, which the user asked to be part of "
                                 f"their briefing: {extra} — you may use tools for it."
                                 if extra else "")
+                itin_clause = (
+                    "\n\nToday's schedule from Itinerario (summarise the upcoming blocks "
+                    "and pending alarms in 1-2 short sentences):\n"
+                    f"{outcome.untrusted('itinerario', itin_text)}"
+                    if itin_text else ""
+                )
                 no_tools = "" if extra else " Do not call any tools."
 
                 failed = (not news_text) or news_text.startswith(
                     ("No news found", "Search failed", "Please provide")
                 )
                 if not want_news:
-                    p2 = (f"[BRIEFING] The user asked for this to be part of their briefing: "
-                          f"{extra} — do it now, using tools if it needs them.{lang_str}")
+                    if itin_text:
+                        self.ui.show_content("ITINERARIO", itin_text)
+                    p2 = (
+                        f"[BRIEFING]{itin_clause}"
+                        + (f"\n\nThe user asked for this to be part of their briefing: "
+                           f"{extra} — do it now, using tools if it needs them." if extra else "")
+                        + f"{no_tools}{lang_str}"
+                    )
                 elif not failed:
                     # Show on UI content panel immediately
                     default_topic = topic == "top world news today"
+                    panel_body = (
+                        f"{news_text}\n\n── ITINERARIO ──\n{itin_text}"
+                        if itin_text else news_text
+                    )
                     self.ui.show_content("NEWS — top world news today" if default_topic else "NEWS",
-                                         news_text)
+                                         panel_body)
 
                     p2 = (
                         f"[BRIEFING] Here are today's news headlines ({topic}):\n{news_text}\n\n"
                         "Pick ONE headline, summarise it in one sentence, then say the full list "
-                        f"is displayed on screen.{no_tools}{extra_clause}{lang_str}"
+                        f"is displayed on screen.{itin_clause}{no_tools}{extra_clause}{lang_str}"
                     )
                 else:
                     self.ui.write_log(
                         f"SYS: News unavailable — backend returned: {news_text[:120]!r}"
                     )
+                    if itin_text:
+                        self.ui.show_content("ITINERARIO", itin_text)
                     p2 = (
                         "News headlines could not be fetched right now. "
-                        f"Let the user know briefly.{extra_clause}{lang_str}"
+                        f"Let the user know briefly.{itin_clause}{extra_clause}{lang_str}"
                     )
 
                 await self.session.send_client_content(
@@ -2833,8 +2935,8 @@ class JarvisLive:
         # trim is invisible without a way to say so. Both are bound once here
         # rather than passed down through every action signature.
         confirm_gate.bind(
-            show = self.ui.show_confirm,
-            hide = self.ui.hide_confirm,
+            show = None if getattr(self.ui, "headless", False) else self.ui.show_confirm,
+            hide = None if getattr(self.ui, "headless", False) else self.ui.hide_confirm,
             log  = self.ui.write_log,
         )
         set_trim_notifier(self.ui.write_log)
@@ -3142,9 +3244,12 @@ class JarvisLive:
                     self.ui.write_log("ERR: API key invalid — please re-enter your key.")
                     self.ui.set_state("SLEEPING")
                     self.ui.prompt_reconfig()
-                    while not self.ui._win._ready:
-                        await asyncio.sleep(1)
-                    _log_info("[JARVIS] New API key saved — reconnecting...")
+                    if getattr(self.ui, "headless", False):
+                        await asyncio.sleep(30)
+                    else:
+                        while not self.ui._win._ready:
+                            await asyncio.sleep(1)
+                        _log_info("[JARVIS] New API key saved — reconnecting...")
                     self._conn_backoff = 3
                     continue
 
@@ -3204,8 +3309,9 @@ def _exit_process(code: int = 0) -> None:
 
 
 def main():
-    from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
-    from ui import _apply_ui_scale
+    import getpass
+    import os
+
     from core.single_instance import SingleInstanceGuard
     from core.profiles import (
         migrate_legacy_data,
@@ -3217,6 +3323,57 @@ def main():
         migrate_legacy_data()
     except Exception:
         pass
+
+    headless = is_headless_requested()
+
+    if headless:
+        def _ask_pin_headless(prof: dict) -> str:
+            env_pin = os.environ.get("JARVIS_PROFILE_PIN", "").strip()
+            if env_pin:
+                return env_pin
+            if sys.stdin is not None and sys.stdin.isatty():
+                name = str(prof.get("display_name") or prof.get("id") or "perfil")
+                try:
+                    return getpass.getpass(f"J.A.R.V.I.S — PIN para {name}: ")
+                except Exception:
+                    return ""
+            return ""
+
+        ok_prof, _pid, prof_err = resolve_startup_profile(pin_provider=_ask_pin_headless)
+        if not ok_prof:
+            sys.stderr.write(f"[JARVIS] {prof_err or 'Acceso denegado.'}\n")
+            sys.exit(1)
+
+        _setup_logging()
+        from core.crash_guard import install_exception_hooks, set_ui_notifier
+
+        install_exception_hooks()
+
+        guard = SingleInstanceGuard()
+        if not guard.acquire():
+            _log_info("[JARVIS] Already running (headless lock held) — exiting.")
+            sys.exit(0)
+
+        ui = HeadlessUI()
+        set_ui_notifier(ui.write_log)
+        _log_info("[JARVIS] Starting in --headless mode (no PyQt6 / QApplication).")
+        ui.wait_for_api_key()
+        jarvis = JarvisLive(ui)
+        try:
+            asyncio.run(jarvis.run())
+        except KeyboardInterrupt:
+            _log_info("\n🔴 Shutting down (headless)...")
+        finally:
+            try:
+                jarvis.finish()
+            except Exception as e:
+                _log_info(f"[JARVIS] finish: {e!r}")
+            guard.release()
+        _exit_process(0)
+        return
+
+    from PyQt6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
+    from ui import _apply_ui_scale
 
     _apply_ui_scale()
     _app = QApplication.instance() or QApplication(sys.argv)

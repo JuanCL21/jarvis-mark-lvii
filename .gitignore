@@ -14,9 +14,14 @@ config/whatsapp_web/          # a LINKED WhatsApp session — committing it hand
 *credentials*.json
 .env
 .env.*
+*.env
 !.env.example
+*.pem
+*.key
+*.dat
 
 # ── Personal data the assistant accumulates about you ─────────────────────────
+memory/*.json
 memory/long_term.json
 memory/routines.json
 memory/pending_session.json
@@ -57,3 +62,5 @@ providers/voices/
 logs/
 downloads/
 screenshots/
+vision_globo/capturas/
+Chat-ai/

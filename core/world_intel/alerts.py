@@ -334,19 +334,40 @@ class AlertDedupStore:
 
 
 def send_toast(title: str, msg: str) -> bool:
-    """Show a Windows toast notification via winotify."""
-    try:
-        from winotify import Notification
+    """Show a desktop toast notification (winotify on Windows, notify-send on Linux)."""
+    import sys
 
-        toast = Notification(
-            app_id="J.A.R.V.I.S",
-            title=str(title)[:80],
-            msg=str(msg)[:220],
+    if sys.platform == "win32":
+        try:
+            from winotify import Notification
+
+            toast = Notification(
+                app_id="J.A.R.V.I.S",
+                title=str(title)[:80],
+                msg=str(msg)[:220],
+            )
+            toast.show()
+            return True
+        except Exception as exc:
+            print(f"[WorldAlerts] Toast failed: {exc}")
+            return False
+
+    import shutil
+    import subprocess
+
+    notify_bin = shutil.which("notify-send")
+    if not notify_bin:
+        return False
+    try:
+        r = subprocess.run(
+            [notify_bin, "-a", "J.A.R.V.I.S", str(title)[:80], str(msg)[:220]],
+            capture_output=True,
+            timeout=5,
+            check=False,
         )
-        toast.show()
-        return True
+        return r.returncode == 0
     except Exception as exc:
-        print(f"[WorldAlerts] Toast failed: {exc}")
+        print(f"[WorldAlerts] Linux toast failed: {exc}")
         return False
 
 

@@ -69,7 +69,7 @@ tzdata>=2024.1               # IANA timezones on Windows (world_intel local time
 # imported inside a try/except at the point of use, so an uninstalled extra
 # disables exactly one plugin and never touches the rest of the app.
 youtube-transcript-api       # youtube_video — transcript fetch for summaries
-pygetwindow                  # game_updater, chat_takeover — window geometry
+pygetwindow; sys_platform == "win32"  # game_updater, chat_takeover — window geometry (Windows-only)
 
 # ── Extras opcionales (instala solo si usas estos plugins) ────────────────────
 #   pip install google-api-python-client  # gmail_control, calendar_control — OAuth
